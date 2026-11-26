@@ -1,0 +1,239 @@
+# P2 — Simulação de drone com PX4, Gazebo e ROS 2
+
+Ambiente de simulação em contêiner para o projeto da disciplina **PSI3442 — Projeto de Sistemas Embarcados**.
+
+O repositório reúne a infraestrutura utilizada para executar um drone **X500** em **PX4 SITL**, com **Gazebo Harmonic** como simulador físico e **ROS 2** para a futura implementação do controle autônomo. A interface gráfica é opcional; o simulador pode operar sem janela (*headless*).
+
+> **Estado em 26/11/2026:** infraestrutura de simulação validada; comunicação ROS 2 ↔ PX4 validada; decolagem e pouso manuais testados via QGroundControl; GUI do Gazebo validada em Docker com NVIDIA. **A missão autônoma da P2 ainda não foi implementada.**
+
+## 1. Arquitetura
+
+```text
+                  Computador Linux
+                       │
+        ┌──────────────┴──────────────────┐
+        │ Docker Compose                  │
+        │                                 │
+        │  simulator (obrigatório)         │
+        │  ├── PX4 SITL (X500)            │
+        │  ├── Gazebo Server (headless)    │
+        │  ├── Micro XRCE-DDS Agent       │
+        │  └── ambiente ROS 2             │
+        │                                 │
+        │  gui (opcional, NVIDIA + X11)    │
+        │  └── Gazebo GUI (somente janela) │
+        └──────────────┬──────────────────┘
+                       │
+                 QGroundControl
+                 (opcional, host)
+```
+
+O contêiner `simulator` executa o servidor Gazebo e o PX4. O contêiner gráfico executa **somente `gz sim -g`** e se conecta ao servidor existente; não inicia outro PX4.
+
+## 2. Pré-requisitos
+
+### Para simular sem interface gráfica
+
+- Computador **Linux x86-64** (ambiente validado em **Ubuntu 24.04**).
+- **Docker Engine** funcionando.
+- **Docker Compose v2** (`docker compose`, não necessariamente o comando antigo `docker-compose`).
+- Conexão à internet para obter a imagem na primeira execução e espaço em disco para a imagem (aproximadamente **3,4 GB** na versão testada).
+
+Instalação oficial:
+
+- [Docker Engine para Ubuntu](https://docs.docker.com/engine/install/ubuntu/)
+- [Plugin Docker Compose](https://docs.docker.com/compose/install/linux/)
+
+Verifique a instalação:
+
+```bash
+docker --version
+docker compose version
+docker info >/dev/null && echo 'Docker OK'
+```
+
+Se aparecer erro de permissão no socket Docker, configure o acesso conforme a documentação oficial. **Não use `chmod 666 /var/run/docker.sock`.**
+
+### Para a interface gráfica com NVIDIA (opcional)
+
+Além dos requisitos acima:
+
+- Sessão gráfica **X11** (`echo "$XDG_SESSION_TYPE"` deve retornar `x11`).
+- Driver NVIDIA funcional no host (`nvidia-smi`).
+- **NVIDIA Container Toolkit** instalado e configurado no Docker.
+- Ferramenta `xauth` disponível no host.
+
+Guias: [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/install-guide.html) e [Gazebo GUI em contêineres PX4](https://docs.px4.io/main/en/simulation/gazebo_container_gui).
+
+Depois de instalar o Toolkit, o runtime pode ser configurado com:
+
+```bash
+sudo nvidia-ctk runtime configure --runtime=docker
+sudo systemctl restart docker
+```
+
+**Atenção:** reiniciar o Docker pode interromper contêineres ativos. A GUI NVIDIA é uma conveniência adicional; **não é necessária** para a simulação headless. Máquinas com GPU Intel/AMD não devem usar o arquivo `compose.nvidia-gui.yaml` sem adaptação.
+
+## 3. Obter o projeto
+
+Clone este repositório usando a URL informada pelo responsável pelo projeto:
+
+```bash
+git clone URL_DO_REPOSITORIO
+cd NOME_DA_PASTA_CLONADA
+```
+
+> Substitua `URL_DO_REPOSITORIO` e `NOME_DA_PASTA_CLONADA` pelos valores reais; esses nomes são apenas exemplos.
+
+Arquivos principais:
+
+```text
+.
+├── compose.yaml               # PX4 + Gazebo Server + ROS 2
+├── compose.nvidia-gui.yaml    # GUI opcional com GPU NVIDIA
+├── scripts/
+│   └── gazebo-gui.sh          # prepara X11 e inicia a GUI
+└── README.md
+```
+
+## 4. Iniciar a simulação (todos os integrantes)
+
+Na pasta do repositório:
+
+```bash
+docker compose up -d
+```
+
+Na **primeira execução**, o Docker fará o download da imagem `px4io/px4-sitl-gazebo-ros2:latest`. A imagem **já inclui os binários necessários**; **não é necessário compilar o PX4 ou o Gazebo no host** para executar este ambiente.
+
+Confira o estado:
+
+```bash
+docker compose ps
+```
+
+Acompanhe os logs, se necessário:
+
+```bash
+docker compose logs --tail=80 simulator
+```
+
+O serviço pode levar alguns instantes para inicializar. O contêiner usa `network_mode: host`, apropriado para o ambiente Linux testado.
+
+> **Importante:** não execute outra instância nativa de PX4/Gazebo ao mesmo tempo. Instâncias simultâneas podem disputar portas e afetar a conexão de telemetria.
+
+## 5. Abrir o Gazebo GUI (opcional, NVIDIA + X11)
+
+Deixe o simulador do passo anterior rodando e, em outro terminal, execute:
+
+```bash
+./scripts/gazebo-gui.sh
+```
+
+Se o script não tiver permissão de execução após o clone:
+
+```bash
+chmod +x scripts/gazebo-gui.sh
+./scripts/gazebo-gui.sh
+```
+
+Uma janela com o mundo `default` e o drone X500 deverá aparecer. O script cria um arquivo temporário de autenticação X11, inicia um contêiner **apenas com a GUI** e remove a credencial temporária ao encerrar.
+
+**Não é necessário executar `docker compose up` para a GUI**: ela é iniciada pelo script. Fechar a janela gráfica **não encerra** o simulador headless.
+
+Para verificar o uso da GPU NVIDIA:
+
+```bash
+nvidia-smi
+```
+
+Enquanto a GUI estiver aberta, deve aparecer um processo relacionado a `gz sim -g`.
+
+## 6. Verificar a comunicação ROS 2 ↔ PX4
+
+Com `simulator` em execução:
+
+```bash
+docker compose exec simulator /usr/local/bin/ros2-entrypoint.sh \
+  bash -lc 'ros2 topic list | grep /fmu/'
+```
+
+Para receber uma amostra de posição local:
+
+```bash
+docker compose exec simulator /usr/local/bin/ros2-entrypoint.sh \
+  bash -lc 'ros2 topic echo /fmu/out/vehicle_local_position_v1 \
+  px4_msgs/msg/VehicleLocalPosition --once --qos-reliability best_effort'
+```
+
+**Observação:** a imagem validada usa tópicos com sufixos de versão, como `/fmu/out/vehicle_local_position_v1` e `/fmu/out/vehicle_status_v5`. Alguns tutoriais antigos utilizam nomes sem esses sufixos.
+
+O `ROS_DOMAIN_ID` está definido como `0` no Compose e deve ser mantido coerente com o ambiente PX4.
+
+## 7. QGroundControl (opcional)
+
+O QGroundControl pode ser executado **no Linux host** para inspecionar a telemetria, utilizar o console MAVLink e realizar comandos manuais de decolagem e pouso **no simulador**.
+
+Página oficial: [QGroundControl](https://qgroundcontrol.com/).
+
+O ambiente testado utiliza rede `host`, permitindo a comunicação MAVLink local. A conexão exata pode depender da configuração de rede e das portas disponíveis. **Não execute simultaneamente outro PX4 nativo.**
+
+## 8. Encerrar
+
+Para parar apenas a GUI, feche a janela do Gazebo ou interrompa o script com `Ctrl+C` no terminal que o iniciou.
+
+Para encerrar o simulador:
+
+```bash
+docker compose down
+```
+
+Os arquivos do projeto não são removidos por esse comando.
+
+## 9. Solução de problemas
+
+| Sintoma | O que conferir |
+|---|---|
+| `docker: command not found` | Instalação do Docker Engine |
+| `docker compose` não reconhecido | Plugin Docker Compose v2 |
+| `permission denied` no Docker | Permissões do usuário no serviço Docker |
+| `simulator` parado | `docker compose ps -a` e `docker compose logs simulator` |
+| GUI não abre | Sessão X11, `DISPLAY`, `xauth`, driver NVIDIA e NVIDIA Container Toolkit |
+| `could not select device driver` | Runtime NVIDIA não configurado no Docker |
+| Janela abre, mas mundo não aparece | Servidor `simulator` em execução e comunicação `GZ_PARTITION` / hostname |
+| Tópicos `/fmu` ausentes | PX4 e Micro XRCE-DDS Agent ativos; aguardar inicialização; `ROS_DOMAIN_ID=0` |
+| Dados ROS 2 intermitentes | Verificar se há **mais de uma instância** de PX4/Gazebo no host |
+
+## 10. Estado do trabalho e próximos passos
+
+**Concluído e testado:**
+
+- Inicialização do X500 com PX4 SITL + Gazebo Harmonic em Docker.
+- Agente Micro XRCE-DDS e leitura de telemetria por ROS 2.
+- Decolagem e pouso comandados no QGroundControl, em simulação.
+- Interface gráfica separada, usando NVIDIA RTX 3050 em Linux/X11.
+- Script de inicialização gráfica.
+
+**Ainda não implementado:**
+
+- Controle autônomo via ROS 2 / PX4 Offboard.
+- Missão da Questão 1: decolagem até **1,80 m**, quadrado de **1,50 m** de lado, permanência contínua de **60 s em cada vértice**, retorno e pouso.
+- Testes quantitativos, registro de evidências e desenvolvimento da Questão 2.
+- Integração com drone físico. **DJI Mini 4 Pro não executa PX4**; a interface para o teste real precisará ser definida separadamente.
+
+## 11. Reprodutibilidade e limitações
+
+- O arquivo Compose utiliza a tag **`latest`**. Ela pode mudar no registro de imagens. Antes de congelar uma entrega avaliativa, recomendamos **fixar a imagem por digest** e retestar em outro computador.
+- O procedimento foi **validado em Ubuntu 24.04 + Docker Compose v2 + GPU NVIDIA em X11**. Outras distribuições, Wayland, Windows e macOS não foram validados neste projeto.
+- A opção NVIDIA é específica de hardware; o ambiente **headless é a opção padrão e portátil**.
+- Esta infraestrutura **simula o X500 em PX4**, não o DJI Mini 4 Pro real.
+
+## 12. Referências
+
+- [Documentação oficial do PX4](https://docs.px4.io/)
+- [Imagens SITL pré-compiladas do PX4](https://docs.px4.io/main/en/simulation/px4_sitl_prebuilt_packages)
+- [Gazebo GUI em contêineres PX4](https://docs.px4.io/main/en/simulation/gazebo_container_gui)
+- [ROS 2](https://docs.ros.org/)
+- [Docker Engine / Ubuntu](https://docs.docker.com/engine/install/ubuntu/)
+- [Docker Compose](https://docs.docker.com/compose/)
+- [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/install-guide.html)

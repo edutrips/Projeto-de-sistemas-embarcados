@@ -1,0 +1,29 @@
+services:
+  gui:
+    image: px4io/px4-sitl-gazebo-ros2:latest
+    profiles:
+      - nvidia-gui
+
+    network_mode: host
+    gpus: all
+
+    environment:
+      NVIDIA_DRIVER_CAPABILITIES: compute,utility,graphics,display
+      DISPLAY: ${DISPLAY:?DISPLAY nao definido}
+      XAUTHORITY: /tmp/p2.xauth
+      QT_QPA_PLATFORM: xcb
+      QT_X11_NO_MITSHM: "1"
+      __NV_PRIME_RENDER_OFFLOAD: "1"
+      __GLX_VENDOR_LIBRARY_NAME: nvidia
+      GZ_PARTITION: ${GZ_PARTITION:?GZ_PARTITION nao definido}
+
+    volumes:
+      - /tmp/.X11-unix:/tmp/.X11-unix:ro
+      - ${P2_XAUTH_FILE:?P2_XAUTH_FILE nao definido}:/tmp/p2.xauth:ro
+
+    entrypoint:
+      - bash
+      - -lc
+
+    command:
+      - gz sim -g -v 4

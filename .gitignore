@@ -1,0 +1,31 @@
+# Segredos e configuracoes locais
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+
+# Python / ROS 2 build
+__pycache__/
+*.py[cod]
+.venv/
+build/
+install/
+log/
+
+# Arquivos gerados por simulação / diagnósticos
+*.ulg
+*.ulog
+*.bag
+*.db3
+*.mcap
+*.core
+core
+core.*
+*.log
+
+# Editores / sistema operacional
+.vscode/
+.idea/
+.DS_Store
+*~

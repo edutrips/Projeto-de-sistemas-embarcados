@@ -1,0 +1,30 @@
+name: p2-drone
+
+services:
+  simulator:
+    image: px4io/px4-sitl-gazebo-ros2:latest
+    container_name: p2-simulator
+
+    network_mode: host
+
+    environment:
+      HEADLESS: "1"
+      PX4_SIM_MODEL: gz_x500
+      ROS_DOMAIN_ID: "0"
+
+    stdin_open: true
+    tty: true
+    init: true
+
+    command:
+      - bash
+      - -lc
+      - |
+        MicroXRCEAgent udp4 -p 8888 &
+        sleep 3
+        exec px4-gazebo
+
+    volumes:
+      - ./:/workspace
+
+    working_dir: /workspace
