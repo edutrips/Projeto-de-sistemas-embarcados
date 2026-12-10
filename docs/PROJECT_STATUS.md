@@ -27,6 +27,7 @@ comprovada. A infraestrutura Gazebo/PX4 existente simula um X500, não o DJI Min
 | PX4-01 | Adaptador ROS 2/Offboard implementado; smoke SITL concluído com pouso e desarmamento; percurso quadrado completo pendente |
 | PX4-02A | PASS: versão final validada em smoke e quadrado de desenvolvimento executado no Gazebo, com quatro permanências válidas, retorno, pouso e desarmamento |
 | PX4-02B | PASS: perfil oficial executado no Gazebo, quatro intervalos >=60 s e total >=240 s, retorno, pouso e desarme confirmados |
+| Q2-01 | PASS: mundo separado com X500/câmera frontal e três cores; 321 frames RGB em janela de 25 s; ausência/interrupção/recuperação verificadas sem voo |
 | Voo real | Pendente: integração, critérios aprovados e evidência física |
 
 ## SIM-01B — parâmetros e resultados observados
@@ -97,7 +98,7 @@ necessidade, sem criação automática por este trabalho:
 | `feature/simulation-mission` | Simulação Python e lógica de missão |
 | `feature/px4-adapter` | Integração ROS 2 e Gazebo / X500 |
 | `feature/dji-android` | Aplicativo Android e DJI SDK |
-| `feature/balloon-perception` | Visão computacional |
+| `feature/balloon-mission` | Infraestrutura visual Q2-01; percepção/missão em etapas posteriores |
 | `integration/flight` | Integração dos componentes quando necessária |
 
 O desenvolvimento Android deve partir de uma base comum com contratos de
@@ -106,12 +107,12 @@ precisam de verificação. Preservar `AGENTS.md`.
 
 ## Pendências e próximos passos
 
-- Próximo gate: DJI-01, somente mediante solicitação futura. Preservar as
-  evidências oficiais PX4-02B e preparar a integração física em etapa própria;
-  hardware real permanece sem comandos ou validação nesta etapa.
+- Próximo gate desta branch: Q2-02, somente mediante solicitação futura.
+  Preservar a aquisição Q2-01 e as evidências PX4-02B. Integração DJI pertence
+  à branch separada `feature/dji-adapter`; hardware real segue sem validação aqui.
 - Definir, aprovar e congelar limites antes de qualquer integração física.
 - Validar separadamente interface Android/DJI; não presumir compatibilidade.
-- Questão 2, testes físicos e evidências de voo permanecem pendentes.
+- Percepção/missão autônoma Q2, testes físicos e evidências de voo permanecem pendentes.
 
 Não foram implementados comandos para hardware físico. PX4-01 usa ROS 2 e
 Gazebo existentes sem alterar Compose/imagem, parâmetros de segurança ou Android.
@@ -417,3 +418,64 @@ comando a hardware real, commit ou push. `git diff --check` passou.
 **PX4-02B = PASS** pelo perfil oficial completo efetivamente executado no Gazebo,
 com as limitações geométricas e temporais acima. Próximo gate **DJI-01**, não
 iniciado. Validação em SITL não equivale a demonstração física no DJI.
+
+## Q2-01 — cenário de balões e aquisição visual (10/12/2026)
+
+**Q2_01_VERDICT = PASS.** Branch `feature/balloon-mission`, HEAD
+`7bc68fd1055d87dce7602b62a7164155dbd0cfd5`. Novo serviço Docker
+`q2-simulator`/`p2-q2-simulator`; o container Q1 foi parado somente após leitura
+atualizada de pouso/desarmamento e ausência de missão, e continua preservado.
+Nenhum commit, push, limpeza de disco ou mudança global. Android/DJI fora do escopo.
+
+Enunciado local revisado, incluindo R01–R09 e progressão física P01–P06.
+O desenvolvimento Q2 sem voo é permitido em paralelo, mas o PASS Gazebo Q1
+não substitui voo físico. R04 exige 0 < d <=0,05 m entre superfície e envelope
+com hélices, 60 s contínuos no relógio do simulador (real no voo físico), e R05
+proíbe referência independente no detector/planejador. Q2-01 não demonstra
+esses requisitos. O X500 e a câmera pinhole ideal não equivalem ao Mini 4 Pro:
+a fidelidade pedida pelo enunciado continua uma lacuna explícita.
+O ZIP acadêmico foi lido sem extração: modelos texturizados e cenário com
+balões a ±50 m; nesta etapa usa-se cena simples de esferas com geometria conhecida.
+
+Mundo `simulation/q2/generated/worlds/q2_balloons.sdf`, gerado a partir de
+`configs/balloons.yaml`: piso plano visual de 20×20 m, luz direcional, três
+balões de raio 0,25 m em x=3 m, y=-1/0/+1 m, z=1,2 m, vermelho/verde/azul.
+Visual e colisão usam a mesma esfera estática. Caixas futuras são configuráveis.
+Câmera oficial mono_cam reutilizada no X500: frontal, fixa, RGB 640×480,
+15 Hz configurados, FOV 1,74 rad, extrínsecos conferidos em poses reais.
+
+Bridge oficial `ros-jazzy-ros-gz-bridge` 1.0.25 instalado só no container Q2,
+com 12 dependências: 5.935 kB de download e 53,1 MB instalados; sem upgrades,
+rebuild, sudo ou OpenCV. Gazebo sim 8.15.0, sensors 8.2.2, rendering 8.2.3;
+GPU NVIDIA RTX 3050 já disponível, renderização OGRE2/EGL headless.
+
+| Evidência real da câmera embarcada | Resultado |
+|---|---:|
+| Janela de observação | 25,006613 s de parede |
+| Frames válidos | 321 |
+| Primeiro → último | 24,836450 s parede / 24,816 s simulação |
+| Frequência recebida | 12,884289 Hz parede / 12,894907 Hz simulação |
+| Maior lacuna de recepção | 0,274280 s |
+| Inválidos / timestamps repetidos / interrupções nominais | 0 / 0 / 0 |
+| PNGs preservados | 5, com as três cores visíveis |
+| CameraInfo / extrínsecos | Conferidos |
+| Ausência / interrupção / recuperação | Detectadas / detectada / confirmada |
+
+A frequência efetiva fica abaixo dos 15 Hz configurados; as lacunas não foram
+localizadas exclusivamente no renderizador, transporte, bridge ou consumidor.
+Não houve alteração retrospectiva da configuração ou de limites Q1. Consumer
+registra fonte em simulação e watchdog em host-monotonic, isolado do voo.
+
+Referência em `reference_final.json`: poses reais, geometria de balões,
+transformações e proxy do envelope X500 incluindo discos varridos das hélices,
+sem entrada no consumidor. Limitação: colisões/meshes não certificam superfície
+completa nem 5 cm; `distance_certified=false`. Nenhum detector ou missão Q2 foi
+implementado. Regressão final **168/168** (156 baseline +12 novos), 22,061 s.
+
+Evidências em `logs/q2_01_run01/`: tópicos/QoS, versões, cena resolvida,
+campos/PNGs/CSV, `analysis.json`, `stream_timing.png`, referência, testes,
+falhas iniciais corrigidas e teste de interrupção. A análise verificou as
+111 evidências anteriores sem divergências e o SDF Q1 intacto.
+Estado final: um PX4 e um MicroXRCEAgent no Q2, pousado/desarmado, bridge
+restaurado; container Q1 parado e preservado. Comandos de voo SITL/hardware: 0.
+Próximo gate desta branch: **Q2-02**, somente mediante nova solicitação.

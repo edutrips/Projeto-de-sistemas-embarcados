@@ -1,0 +1,37 @@
+{
+  "camera": {
+    "width": 640,
+    "height": 480,
+    "frequency_hz": 15.0,
+    "horizontal_fov_rad": 1.74,
+    "near_m": 0.1,
+    "far_m": 30.0,
+    "pose_body_flu": [
+      0.12,
+      0.03,
+      0.242,
+      0.0,
+      0.0,
+      0.0
+    ],
+    "optical_frame": "q2_camera_optical_frame"
+  },
+  "intrinsics": {
+    "fx": 269.9681840122649,
+    "fy": 269.9681840122649,
+    "cx": 320.0,
+    "cy": 240.0,
+    "distortion_model": "plumb_bob",
+    "distortion": [
+      0,
+      0,
+      0,
+      0,
+      0
+    ]
+  },
+  "world_frame": "ENU",
+  "body_frame": "FLU",
+  "optical_axes": "x right, y down, z forward",
+  "source": "PX4 official mono_cam / x500_mono_cam, modified acquisition parameters"
+}

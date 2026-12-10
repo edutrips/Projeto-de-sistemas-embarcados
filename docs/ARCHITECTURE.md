@@ -2,8 +2,9 @@
 
 Fundação implementada para os dois projetos da PSI3442. Inclui contratos,
 relógios, configuração da Questão 1, backend inerte, gerador matemático,
-simulador cinemático incremental, FSM Q1 e CLI. A missão foi validada somente
-no backend cinemático local; integração com aeronave continua pendente.
+simulador cinemático incremental, FSM Q1 e CLI. A Q1 foi validada no backend
+cinemático e no PX4/Gazebo; integração com aeronave física continua pendente.
+Q2-01 acrescenta cenário e aquisição RGB embarcada, sem missão Q2 ou voo.
 
 ## Responsabilidades e dependências
 
@@ -24,7 +25,9 @@ no backend cinemático local; integração com aeronave continua pendente.
 | `cli` | Inspeção, validação, planejamento, simulação e visualização | Implementado; gráfico importado sob demanda |
 | `mission` | FSM Q1, qualidade temporal, permanência, falhas, logs e agendador cinemático | Implementado em MISSION-01 |
 | `estimation` | Estimar posição, velocidade, distância e incerteza | Planejado |
-| `perception` | Detecção, classificação e identidade de balões | Planejado |
+| `perception` | Aquisição/normalização RGB e saúde do fluxo; ROS opcional isolado | Q2-01 implementada; detecção/classificação continuam futuras |
+| `simulation.balloon_scene` | Geração configurável e determinística de mundo/câmera Q2 | Implementado em Q2-01; sem comandos de missão |
+| `validation.q2_reference` | Poses Gazebo e geometria independente, reservadas à avaliação | Implementado em Q2-01; proibido como entrada da percepção/controle |
 | `supervision` | Supervisão operacional futura | Monitor de permanência/falhas Q1 está em `mission.monitor` |
 | `telemetry` | Transporte/correlação genérica de evidências | Planejado; registros Q1 implementados em `mission.runner` |
 | `visualization` | Replay temporal imutável e renderização de registros | Implementado em SIM-01C |
@@ -388,3 +391,73 @@ reduzida ou desabilitada. Referências oficiais para as decisões de
 [Offboard](https://docs.px4.io/main/en/flight_modes/offboard),
 [sincronização ROS/PX4](https://docs.px4.io/main/en/ros/ros2_comm) e
 [parâmetros](https://docs.px4.io/v1.18/en/advanced_config/parameter_reference).
+
+## Q2-01 — cenário e aquisição visual isolados
+
+`configs/balloons.yaml` define o mundo determinístico, três esferas coloridas,
+raios/poses, caixas opcionais e parâmetros da câmera. O gerador
+`simulation.balloon_scene` exporta SDFs para `simulation/q2/generated/`.
+Os originais `mono_cam` e `x500_mono_cam` do pacote PX4 instalado foram copiados
+com licença BSD e hashes em `simulation/q2/upstream/`; o X500/dinâmica/plugins
+continuam vindo da imagem existente. Nenhum modelo Q1 foi substituído.
+
+```mermaid
+flowchart LR
+    CFG[balloons.yaml] --> GEN[balloon_scene]
+    GEN --> GZ[Gazebo Q2 + X500]
+    GZ --> CAM[Sensor RGB frontal embarcado]
+    CAM --> BR[ros_gz_bridge unidirecional]
+    BR --> RX[perception.ros_camera]
+    RX --> PNG[RGB PNG + metadados + saúde]
+    GZ --> REF[validation.q2_reference somente leitura]
+    REF --> EVID[JSON independente de avaliação]
+```
+
+O consumidor só assina Image/CameraInfo; não assina poses Gazebo, não lê a
+configuração dos balões e não importa missão, estimador, adaptadores ou
+referência independente. Não existe detector/seleção/aproximação nesta etapa.
+A separação é arquitetural, não uma barreira de permissões do sistema.
+`perception.image` usa apenas biblioteca padrão: valida stride/tamanho,
+normaliza RGB/BGR/RGBA/BGRA, grava PNG sem sobrescrever snapshots e rejeita
+repetição/regressão de timestamp. `perception.ros_camera` importa ROS apenas na
+execução da CLI. ROS e OpenCV não se tornaram dependências do núcleo.
+
+Imagem Gazebo `/q2/camera/image` → ROS `/q2/camera/image_raw`
+(`sensor_msgs/msg/Image`, rgb8, 640×480, step1920).
+CameraInfo permanece `/q2/camera/camera_info`; relógio Gazebo
+`/world/q2_balloons/clock` → ROS `/clock`. Bridge apenas GZ_TO_ROS,
+SensorData QoS BEST_EFFORT/VOLATILE, profundidade configurada 5.
+O watchdog é monotônico do host (timeout padrão 1 s), enquanto timestamps de
+imagem e `/clock` são tempo de simulação. Uma imagem estática com timestamp
+novo é válida; repetir o timestamp não mantém o fluxo saudável. Q2-01 não
+contabiliza permanências. A futura permanência R04 em simulação deverá usar o
+relógio do simulador; não reutilizar implicitamente o tempo de parede da Q1.
+
+Câmera oficial `mono_cam`, rigidamente ligada por CameraJoint a base_link:
+translação FLU `(0,12; 0,03; 0,242) m`, rotação nominal identidade. Sensor olha
+em +X do corpo; corpo +Y esquerda e +Z cima. Frame de mensagem
+`q2_camera_optical_frame`: +X direita, +Y baixo, +Z frente. O frame óptico está
+representado no SDF pela pose do óptico expressa no sensor, RPY
+`(-π/2, 0, -π/2)`; essa rotação leva vetores ópticos ao frame FLU do sensor,
+e sua transposta faz a conversão inversa. Não há broadcaster
+TF ROS nesta etapa. Extrínsecos estão no SDF/JSON e foram conferidos nas poses
+reais do Gazebo. FOV horizontal 1,74 rad (~99,69°), pinhole ideal sem distorção;
+fx=fy=640/(2 tan(1,74/2))≈269,968184 px, cx=320, cy=240. CameraInfo recebido
+concorda dentro da precisão de ponto flutuante. Frequência configurada 15 Hz;
+a recepção efetiva foi ~12,884 Hz, não se presume igualdade entre elas.
+
+`validation.q2_reference` consulta Pose_V diretamente no Gazebo, sem publicar
+poses no caminho da percepção. Registra pose global ENU do modelo, origem e
+orientação do corpo, transformação real da câmera, centros/raios dos balões,
+9 caixas de colisão do X500 e 4 discos varridos pelas hélices. Distingue pose
+do modelo da pose de base_link: no modelo atual há offset vertical de 0,24 m.
+Zeros omitidos no JSON Protobuf são decodificados conforme os defaults escalares
+do protocolo; entidades/poses ausentes e quaternions inválidos são erros.
+
+A geometria é um proxy do X500: caixas de colisão e discos varridos não
+certificam a superfície completa dos meshes visuais, carcaças dos motores ou
+câmera. O raio varrido das caixas de hélice é ~0,139872 m; cada centro fica em
+(±0,174; ±0,174; 0,06) m de base_link. O JSON declara `distance_certified=false`.
+Distância entre centros e distância à câmera são diferentes da menor distância
+superfície do balão ↔ envelope completo exigida em R04. Não há certificação de
+5 cm nem equivalência geométrica/dinâmica/sensorial com o Mini 4 Pro.

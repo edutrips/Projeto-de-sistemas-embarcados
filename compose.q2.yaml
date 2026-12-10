@@ -1,0 +1,22 @@
+services:
+  q2-simulator:
+    image: px4io/px4-sitl-gazebo-ros2:latest
+    container_name: p2-q2-simulator
+    profiles: [q2]
+    network_mode: host
+    gpus: all
+    environment:
+      HEADLESS: "1"
+      PX4_SIM_MODEL: gz_x500
+      PX4_GZ_STANDALONE: "1"
+      PX4_GZ_WORLD: q2_balloons
+      PX4_GZ_MODEL_NAME: x500_0
+      ROS_DOMAIN_ID: "0"
+      NVIDIA_DRIVER_CAPABILITIES: compute,utility,graphics
+      GZ_SIM_RESOURCE_PATH: /workspace/simulation/q2/generated/models:/opt/px4-gazebo/share/gz/models:/opt/px4-gazebo/share/gz/worlds
+    stdin_open: true
+    tty: true
+    init: true
+    command: [bash, /workspace/scripts/q2_container.sh]
+    volumes: ["./:/workspace"]
+    working_dir: /workspace

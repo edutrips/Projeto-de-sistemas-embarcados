@@ -166,3 +166,39 @@ detector e estado desarmado. A vz anterior à borda do detector é registrada co
 sua limitação de latência, sem certificar impacto físico. O teste curto não
 satisfaz nem modifica os requisitos oficiais Q1. PASS do marco exige o voo
 observado; testes unitários isolados não o substituem.
+
+## Q2-01 — infraestrutura visual, sem voo
+
+Baseline 156 testes preservado. Foram acrescentados 12 testes unitários para
+RGB/BGR/alpha/padding, dimensões e payload inválidos, proteção de snapshots,
+fluxo inicialmente ausente, timestamps congelados/não finitos,
+domínios temporais distintos, configuração/colisão/FOV/intrínsecos/montagem,
+isolamento de imports e rotação/ausência de poses da referência.
+Regressão final: **168/168**, no host, sem ROS/OpenCV obrigatórios.
+
+Aceitação funcional: mundo efetivamente carregado, X500 e três cores presentes,
+PNG real com balões visíveis, pelo menos 20 s de recepção válida, CameraInfo
+coerente, timestamps crescentes e ausência de interrupção pelo watchdog de 1 s
+configurado no consumidor. A taxa recebida deve ser medida separadamente da
+configurada; não se exige nem se afirma entrega sem perdas ou hard real time.
+Não há aceitação de detecção, distância, aproximação, hover R04 ou voo nesta etapa.
+
+Evidência `logs/q2_01_run01/analysis.json`: 321 frames em janela de 25,0066 s,
+intervalo entre primeiro/último de 24,8364 s; média 12,8843 Hz no host e
+12,8949 Hz pelos timestamps de simulação. Máxima lacuna 0,2743 s; zero frames
+malformados/repetidos, zero interrupções na janela nominal. Calibração e poses
+conferidas, três cores vistas em `camera_attempt02/frame_000001.png`.
+Há lacunas de amostragem; não atribuir exclusivamente ao DDS sem medição adicional.
+
+Testes reais sem voo: ausência inicial de publisher por 25 s gerou timeout;
+interrupção deliberada apenas do bridge durante captura de 8 s produziu 73
+frames, uma interrupção e estado final ausente, exit2; restauração gerou 37
+frames em 3 s, sem interrupção, exit0. No unitário, repetição de timestamp não
+impede timeout. PX4 ficou pousado/desarmado, sem armamento, Offboard ou movimentos.
+
+A análise independente verifica continuidade amostrada, fonte/recepção,
+calibração, extrínsecos, referência geométrica e preservação das 111 evidências
+anteriores. O mundo Q1 foi comparado byte a byte, e Compose, GUI NVIDIA,
+adaptador/FSM/configurações Q1 permanecem intactos. Nenhum ensaio de voo Q1 foi
+repetido. A referência de geometria ainda não certifica o envelope completo ou
+a faixa R04 de 5 cm; isso não é critério de aprovação da aquisição Q2-01.

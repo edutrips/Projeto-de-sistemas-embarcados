@@ -1,0 +1,19 @@
+schema_version: 1
+world: q2_balloons
+floor_size_m: 20.0
+camera:
+  width: 640
+  height: 480
+  frequency_hz: 15.0
+  horizontal_fov_rad: 1.74
+  near_m: 0.1
+  far_m: 30.0
+  # base_link FLU: +X frente, +Y esquerda, +Z cima; metros/radianos.
+  pose_body_flu: [0.12, 0.03, 0.242, 0.0, 0.0, 0.0]
+  optical_frame: q2_camera_optical_frame
+balloons:
+  - {id: red_01, color: red, position_m: [3.0, -1.0, 1.2], radius_m: 0.25}
+  - {id: green_01, color: green, position_m: [3.0, 0.0, 1.2], radius_m: 0.25}
+  - {id: blue_01, color: blue, position_m: [3.0, 1.0, 1.2], radius_m: 0.25}
+# Obstáculos futuros: caixas com id, position_m, size_m, sem lógica de missão.
+obstacles: []

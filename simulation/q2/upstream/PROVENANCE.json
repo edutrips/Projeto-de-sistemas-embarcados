@@ -1,0 +1,16 @@
+{
+  "origin": "https://github.com/PX4/PX4-gazebo-models",
+  "installed_package": "px4-gazebo 1.18.0~beta1-noble",
+  "container_image_id": "sha256:7d905e654907ec8223750e5bde6f2c140cbe8b8a0cd777bf1c82eecbd6c4306e",
+  "source_paths": [
+    "/opt/px4-gazebo/share/gz/models/mono_cam/model.sdf",
+    "/opt/px4-gazebo/share/gz/models/x500_mono_cam/model.sdf"
+  ],
+  "license_url": "https://raw.githubusercontent.com/PX4/PX4-gazebo-models/main/LICENSE",
+  "original_files_sha256": {
+    "x500_mono_cam.sdf": "458d1a09d522ea62bb8027c34c5a3ffd24547ebc17655b0ae7a86b5cc99ebee6",
+    "LICENSE": "5fcb2a52fc0390cc8c7eccaa0cde9316c810f38811efb357e1ede7858e26e289",
+    "mono_cam.sdf": "405f2f9d973b6b75379a418865ee18b3d27f936322d85e17beced04bdd09ef6e"
+  },
+  "changes": "Generated copies adjust RGB dimensions/rate/clipping/topic/frame and use an explicit base_link relative pose. Original snapshots unchanged."
+}

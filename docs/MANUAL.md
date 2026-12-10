@@ -487,3 +487,163 @@ zero resets, falhas ou amostras inválidas. DDS 50.000152 Hz e registro
 FSM 10.000000 Hz são métricas distintas. Retorno, pouso e
 desarmamento confirmados. Regressão: 156/156 host e 40/40 no container ROS.
 Perfil oficial/tolerâncias preservados. Próximo gate DJI-01 não iniciado.
+
+## Q2-01 — cenário de balões e câmera embarcada, sem voo
+
+Branch `feature/balloon-mission`, base `7bc68fd`. Nenhum comando de armamento,
+Offboard ou movimento é necessário nesta etapa. Usar o seletor abaixo para
+não manter dois SITLs/Agents nas mesmas portas. Ele verifica ausência de missão
+e telemetria atualizada de pouso/desarmamento antes de parar um container;
+recusa a troca se não puder confirmar o estado. O Q1 não é recriado/apagado.
+
+### Gerar e selecionar o cenário
+
+Na raiz, com o Docker existente:
+
+```bash
+.venv/bin/python scripts/q2_scene.py
+.venv/bin/python scripts/q2_sim.py start
+```
+
+O serviço adicional vem de `compose.q2.yaml`, perfil `q2`, nome
+`p2-q2-simulator`. Reutiliza a imagem local, com GPU já disponível e
+OGRE2/EGL headless. O mundo contém x500_0; PX4_GZ_MODEL_NAME conecta o PX4 a
+esse modelo, sem criar outro. O mundo padrão Q1 e a imagem não são modificados.
+Após editar `configs/balloons.yaml`, regenerar e fazer stop/start para recarregar.
+Mundo: `simulation/q2/generated/worlds/q2_balloons.sdf`.
+
+Uma vez por container Q2 novo, instalar só o bridge ausente:
+
+```bash
+docker exec p2-q2-simulator bash /workspace/scripts/q2_install_bridge.sh
+```
+
+O script usa apt dentro do container, sem sudo, instalação no host ou rebuild.
+Nesta sessão os comandos efetivos foram `apt-get update` e
+`apt-get install -y --no-install-recommends ros-jazzy-ros-gz-bridge`, registrados
+em `q2_apt_update_attempt02.log` e `bridge_install_attempt02.log` dentro de
+`logs/q2_01_run01/`. Foram 13 pacotes novos, zero upgrades, 5.935 kB de download,
+53,1 MB instalados. O container preserva os pacotes ao parar/iniciar; remover ou
+recriar o container exige reinstalar. A imagem `latest` original não foi reconstruída;
+seu ID exato e as versões instaladas estão nas evidências.
+
+### Bridge e aquisição
+
+Comandos efetivamente utilizados na captura aprovada:
+
+```bash
+docker exec -d p2-q2-simulator bash -c 'exec /workspace/scripts/q2_bridge.sh > /workspace/logs/q2_01_run01/bridge_attempt02.log 2>&1'
+docker exec p2-q2-simulator /usr/local/bin/ros2-entrypoint.sh ros2 topic info -v /q2/camera/image_raw
+docker exec p2-q2-simulator /usr/local/bin/ros2-entrypoint.sh python3 /workspace/scripts/q2_camera.py --duration 25 --output /workspace/logs/q2_01_run01/camera_attempt02
+```
+
+São nomes históricos: usar outro diretório/log em novas execuções. O consumidor
+recusa saída já existente, valida dados e salva PNGs exclusivos. Não iniciar
+um segundo bridge se já houver publisher. Verificar com `ros2 topic info -v`.
+O processo deve publicar `sensor_msgs/msg/Image` em `/q2/camera/image_raw`
+e `sensor_msgs/msg/CameraInfo` em `/q2/camera/camera_info`, BEST_EFFORT/VOLATILE.
+Configuração unidirecional em `configs/q2_bridge.yaml`, sem comandos PX4.
+O frame é `q2_camera_optical_frame`; timestamps são Gazebo/simulação e o watchdog
+usa tempo monotônico do host. `/clock` também é bridged do mundo Q2.
+
+A configuração inicial é RGB 640×480, 15 Hz e FOV horizontal 1,74 rad.
+A taxa real aprovada foi 12,884 Hz de parede, 321 frames numa janela de 25 s,
+com lacuna máxima 0,274 s; não afirmar que foram recebidos 15 Hz. Nenhum frame
+inválido/repetido ou timeout nessa janela. Intrínsecos/extrínsecos e limitações
+estão em ARCHITECTURE.md e nos JSONs de câmera/referência. Não há detecção,
+estimação de distância, aproximação nem contagem de hover Q2 nesta etapa.
+
+Para visualizar as imagens sem OpenCV ou ROS no host:
+
+```bash
+python3 -m http.server 8080 --bind 127.0.0.1 --directory logs/q2_01_run01/camera_attempt02
+# Em outro terminal:
+xdg-open http://127.0.0.1:8080/
+```
+
+`index.html` mostra o último snapshot e se atualiza a cada 2 s; a cadência dos
+snapshots é `--save-interval` (5 s por padrão), distinta da recepção da câmera.
+Para visualizar aquisição contínua, executar o consumidor com `--duration 3600
+--save-interval 1` em diretório **novo** e servir esse diretório. PNGs preservam
+RGB real recebido; o navegador não reexecuta o simulador. Abrir diretamente
+`logs/q2_01_run01/camera_attempt02/frame_000001.png` também permite ver as três cores.
+
+### Gazebo e QGroundControl
+
+Para abrir a GUI no mundo já ativo, preservar e usar o script NVIDIA existente:
+
+```bash
+./scripts/gazebo-gui.sh
+```
+
+Ele requer sessão X11/DISPLAY/xauth conforme o procedimento anterior. O servidor
+Q2 tem o mesmo hostname/partição padrão que a GUI existente. A GUI não é a
+fonte de percepção: o consumidor lê somente a câmera fixa no X500.
+Para supervisão opcional do SITL com o QGroundControl já instalado:
+
+```bash
+"$HOME/Downloads/QGroundControl-x86_64.AppImage"
+```
+
+Conectar à instância local via UDP 14550 (autoconexão UDP ou Comm Links → UDP),
+confirmando X500/sistema 1. Não armar nem acionar voo. Nesta validação o GCS
+estava ausente; isso não impediu as imagens e nenhuma verificação foi desativada.
+O aplicativo não foi aberto automaticamente.
+
+### Referência independente, falhas e reprodução da análise
+
+Comando efetivamente usado, somente leitura do Gazebo:
+
+```bash
+docker exec p2-q2-simulator /usr/local/bin/ros2-entrypoint.sh python3 /workspace/scripts/q2_reference.py --output /workspace/logs/q2_01_run01/reference_final.json
+```
+
+Não sobrescrever a saída; escolher nome novo. Esse coletor separado registra
+pose ENU do modelo, origem/orientação de base_link, extrínsecos reais, balões e
+geometrias/proxies de colisão incluindo hélices. Nunca fornecer o JSON, poses
+Gazebo ou configuração de posições dos balões à percepção/seleção/controle.
+A distância exigida é superfície↔envelope completo, diferente de centros ou
+câmera↔centro. O proxy X500 não certifica superfície completa/5 cm nem Mini 4 Pro.
+
+Ensaio de interrupção efetivamente realizado, sem parar o simulador:
+
+```bash
+# Iniciar em um terminal:
+docker exec p2-q2-simulator /usr/local/bin/ros2-entrypoint.sh python3 /workspace/scripts/q2_camera.py --duration 8 --timeout 1 --output /workspace/logs/q2_01_run01/interruption
+# Durante a captura, em outro terminal, parar só o bridge:
+docker exec p2-q2-simulator bash -c 'sleep 3; pkill -TERM -f "^/opt/ros/jazzy/lib/ros_gz_bridge/parameter_bridge "'
+# Restaurar após encerrar o ensaio:
+docker exec -d p2-q2-simulator bash -c 'exec /workspace/scripts/q2_bridge.sh > /workspace/logs/q2_01_run01/bridge_recovery.log 2>&1'
+docker exec p2-q2-simulator /usr/local/bin/ros2-entrypoint.sh python3 /workspace/scripts/q2_camera.py --duration 3 --output /workspace/logs/q2_01_run01/recovery
+```
+
+Interrupção: exit2, uma perda detectada; recuperação: exit0 e 37 frames.
+A ausência inicial de publisher também gerou timeout, com evidência preservada
+em `camera/`. Falhas iniciais de model.config e ambiente ROS foram corrigidas,
+sem mudança de parâmetros PX4 ou limites de missão. Não repetir os nomes desses
+arquivos/diretórios; os comandos identificam exatamente o ensaio histórico.
+
+```bash
+.venv/bin/python -m unittest discover -s tests/unit -v
+MPLCONFIGDIR=/tmp/p2-q2-mpl .venv/bin/python logs/q2_01_run01/analyze.py
+```
+
+Resultado: 168 testes (156 anteriores +12 novos). A análise offline verifica
+frames/tempos/calibração, interrupção/recuperação, referência e as 111 evidências
+anteriores; gera analysis.json e stream_timing.png. O código não importa
+análise nem ground truth no caminho da imagem. A análise pode ser refeita nos
+próprios registros; não se deve sobrescrever os registros adquiridos.
+
+### Voltar ao Q1 ou parar
+
+```bash
+# Parar Q2 preservando seu container/pacotes:
+.venv/bin/python scripts/q2_sim.py stop
+# Parar Q2 e reabrir o Q1 existente, após as verificações passivas:
+.venv/bin/python scripts/q2_sim.py q1
+```
+
+A troca não inicia uma missão. O SDF Q1 foi comparado byte a byte e os arquivos
+Compose/GUI/PX4/FSM/configs Q1 permanecem inalterados. Nenhum voo foi repetido.
+O estado final desta etapa deixa Q2 ativo, desarmado, com bridge restaurado,
+e Q1 parado/preservado. Próximo gate Q2-02 não iniciado.
