@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "p2-drone"
+version = "0.1.0"
+description = "Fundação independente de hardware para as missões PSI3442"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = ["PyYAML>=6.0,<7"]
+
+[project.scripts]
+p2-drone = "p2_drone.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

@@ -1,0 +1,29 @@
+schema_version: 1
+profile: P1-proposta-01
+reference_frame: local_z_up
+units:
+  position: m
+  velocity: m/s
+  angle: rad
+  time: s
+  frequency: Hz
+altitude_m: 1.80
+edge_length_m: 1.50
+vertices:
+  A: [0.0, 0.0, 1.80]
+  B: [1.50, 0.0, 1.80]
+  C: [1.50, 1.50, 1.80]
+  D: [0.0, 1.50, 1.80]
+route: [A, B, C, D, A]
+dwell_s: 60.0
+return_vertex: A
+repeat_dwell_on_return: false
+# Propostas de engenharia: aprovação docente ainda não comprovada.
+verification:
+  status: engineering_proposal
+  horizontal_tolerance_m: 0.10
+  altitude_tolerance_m: 0.08
+  hover_max_speed_mps: 0.10
+  touchdown_max_vertical_speed_mps: 0.15
+  minimum_log_rate_hz: 10.0
+  maximum_sample_gap_s: 0.25

@@ -22,7 +22,13 @@ log/
 *.core
 core
 core.*
+!src/p2_drone/core/
 *.log
+
+# Empacotamento Python
+*.egg-info/
+dist/
+.pytest_cache/
 
 # Editores / sistema operacional
 .vscode/

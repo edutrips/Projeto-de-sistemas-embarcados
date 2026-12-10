@@ -237,3 +237,40 @@ Os arquivos do projeto não são removidos por esse comando.
 - [Docker Engine / Ubuntu](https://docs.docker.com/engine/install/ubuntu/)
 - [Docker Compose](https://docs.docker.com/compose/)
 - [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/install-guide.html)
+
+## 13. Fundação Python — CORE-01 (10/12/2026)
+
+O pacote `p2-drone` acrescenta contratos independentes de hardware, configuração
+validada da Questão 1, relógios injetáveis, backend de teste inerte e CLI.
+**Não implementa voo autônomo, controle físico ou simulação de movimento.**
+As instruções Docker acima permanecem aplicáveis à infraestrutura existente.
+
+Instalação e execução na raiz do repositório, sem iniciar Docker ou ROS 2:
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -e .
+p2-drone --help
+p2-drone diagnose
+p2-drone validate-config --config configs/square.yaml
+python -m unittest discover -s tests/unit -v
+```
+
+Python mínimo: 3.10; validado com 3.12.3. Única dependência de execução: PyYAML.
+Para o procedimento offline utilizado nesta entrega, veja o manual.
+Os comandos `plan`, `simulate`, `monitor`, `replay` e `run` ainda não existem.
+
+O perfil configura 1,80 m de altura, arestas de 1,50 m, quatro permanências
+contínuas de 60 s e retorno a A sem segunda permanência obrigatória.
+Os limites quantitativos são **propostas de engenharia**, sem aprovação
+docente comprovada. Validação do arquivo não comprova execução da missão.
+
+- [Arquitetura e contratos](docs/ARCHITECTURE.md)
+- [Manual de instalação e execução](docs/MANUAL.md)
+- [Diagnóstico e erros comuns](docs/DEBUG.md)
+- [Plano de testes e rastreabilidade](docs/TEST_PLAN.md)
+- [Proposta de integração DJI e lacunas](docs/DJI_INTEGRATION.md)
+- [Auditoria e resultados CORE-01](docs/CORE_01_REPORT.md)
+
+Próximo gate: **SIM-01**, não iniciado automaticamente.

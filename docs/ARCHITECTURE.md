@@ -1,0 +1,118 @@
+# Arquitetura Python — CORE-01
+
+Fundação implementada para os dois projetos da PSI3442. Apenas os contratos,
+relógios, configuração da Questão 1, backend inerte e CLI estão disponíveis.
+Não há execução de missão, dinâmica de simulação ou controle de aeronave.
+
+## Responsabilidades e dependências
+
+| Módulo | Responsabilidade | Estado |
+|---|---|---|
+| `core.types` | Dataclasses imutáveis, qualidade por campo, estados, pedidos e resultados | Implementado |
+| `core.interfaces` | `DroneBackend`, contrato estrutural via `Protocol` | Implementado |
+| `core.clock` | `Clock`, `MonotonicClock`, `ManualClock`, `MissionTimer` | Implementado |
+| `core.config` | Carregamento YAML seguro e validação estrita da Questão 1 | Implementado |
+| `adapters.mock` | Conexão em memória, telemetria indisponível e erros explícitos | Implementado |
+| `cli` | Inspeção local e validação; montagem do backend de teste | Implementado |
+| `mission` | Sequência de estados e seleção de objetivos | Planejado |
+| `trajectory` | Geometria, referências de movimento e futuro modelo matemático | Planejado |
+| `estimation` | Estimar posição, velocidade, distância e incerteza | Planejado |
+| `perception` | Detecção, classificação e identidade de balões | Planejado |
+| `supervision` | Prontidão operacional, continuidade do pairado, limites e falhas | Planejado |
+| `telemetry` | Registro, correlação temporal e exportação de evidências | Planejado |
+| `visualization` | Monitoramento e reprodução | Planejado |
+
+Os diretórios planejados não foram criados: evitam-se módulos vazios e dependências
+sem uso. O núcleo usa apenas a biblioteca padrão, exceto `core.config`, que usa
+PyYAML. A CLI carrega o parser YAML apenas ao validar configurações.
+
+```mermaid
+flowchart TD
+    CLI[CLI implementada] --> CFG[Configuração YAML implementada]
+    CLI --> MOCK[MockBackend implementado]
+    MOCK --> PORT[DroneBackend e tipos implementados]
+    MOCK --> CLOCK[Clock implementado]
+    M[Missão e supervisão futuras] -.-> PORT
+    M -.-> CLOCK
+    M -.-> CFG
+    SIM[Simulação matemática futura] -.-> PORT
+    PX4[Adaptador PX4 futuro] -.-> PORT
+    DJI[Adaptador DJI futuro] -.-> PORT
+    PX4 -.-> INFRA[Infraestrutura existente PX4 / Gazebo / ROS 2]
+    DJI -.-> ANDROID[Ponte Android futura]
+```
+
+Setas contínuas representam dependências implementadas; tracejadas representam
+integrações planejadas. A infraestrutura existente permanece independente do pacote.
+
+## Referencial, unidades e disponibilidade
+
+A origem está no piso sob a decolagem. X aponta de A para B, Y de B para C e Z é
+positivo para cima. Posição em metros, velocidade em m/s, yaw em radianos (zero
+em +X, positivo em direção a +Y), duração em segundos e frequência em Hz.
+Yaw não é normalizado automaticamente. A futura integração deve declarar o ponto
+geométrico da aeronave, calibrar a transformação do sensor até esse ponto e
+mantê-lo em todas as medições. Conversões NED e de outros referenciais pertencem
+aos adaptadores, nunca à lógica de missão.
+
+`Measurement[T]` distingue `UNAVAILABLE`, `INVALID` e `VALID`. Um valor válido
+exige dado; indisponível exige `None`; inválido exige motivo e pode reter uma
+medição finita para diagnóstico. NaN e infinito não são aceitos como posições:
+um adaptador futuro deverá transformar esse caso em medição inválida sem valor.
+Zero é uma medição possível, jamais substituto de informação ausente. Qualidade
+é por campo: posição disponível não implica velocidade ou yaw disponíveis.
+Estado de voo desconhecido não equivale a aeronave pousada.
+
+## Contrato dos backends
+
+`DroneBackend` define conexão, desconexão, consulta de capacidades, telemetria,
+prontidão, pedidos de decolagem, movimento, pouso e interrupção segura.
+`PositionTarget` e `VelocityTarget` são pedidos diferentes, associados às
+capacidades `POSITION_TARGET` e `VELOCITY_TARGET`. Nenhum deles é obrigatório
+para um equipamento; não se presume equivalência entre DJI e PX4.
+
+Capacidade descreve uma operação potencial; prontidão descreve condições atuais;
+`CommandResult` descreve o resultado de um pedido. `ACCEPTED` não confirma
+execução. `COMPLETED` exige confirmação explícita. `UNSUPPORTED`, `REJECTED` e
+`FAILED` distinguem indisponibilidade, recusa e falha. Correlação assíncrona,
+timeouts, identificadores de comandos e transporte ainda precisam ser definidos
+antes de qualquer adaptador operacional. Type hints são complementados por
+validações de construção; `runtime_checkable` verifica a presença da interface,
+não prova comportamento nem compatibilidade de todas as assinaturas.
+
+`MockBackend` somente confirma conexão/desconexão em memória. Sua única
+capacidade é consultar um envelope de telemetria; todos os sensores permanecem
+indisponíveis, o estado de voo é desconhecido e a prontidão é sempre falsa.
+Todos os pedidos de voo/interrupção retornam `UNSUPPORTED`, mesmo conectado.
+Ele não abre sockets, processos externos ou dispositivos e não simula movimento.
+
+## Tempo
+
+`Timestamp` contém segundos e `clock_id`, que identifica domínio e época.
+`Telemetry.source_timestamp` pertence à fonte e pode estar ausente;
+`received_at` registra recepção no relógio do consumidor. Nunca se subtraem
+timestamps de domínios diferentes sem sincronização explícita.
+
+`MonotonicClock` usa o relógio monotônico do host. `ManualClock.advance()` avança
+apenas o relógio de teste. `MissionTimer` mede duração desde sua construção,
+rejeitando mudança de época ou retrocesso. Ele não confirma permanência contínua:
+o futuro monitor precisará verificar cada amostra, lacunas e limites, reiniciando
+a contagem quando necessário. Um futuro relógio de simulação implementará `Clock`;
+reiniciar o simulador deverá criar nova época e novo temporizador. Timestamps
+monotônicos de execuções diferentes não devem ser comparados sem identificação.
+
+## Configuração e ligação ao SysML
+
+`configs/square.yaml` declara A–B–C–D–A (também é aceita a ordem inversa),
+altura 1,80 m, arestas 1,50 m, permanência mínima de 60 s por vértice e retorno
+sem segunda permanência obrigatória. O esquema v1 fixa a geometria da Questão 1;
+uma missão genérica exigirá outro esquema. As verificações são propostas de
+engenharia, sem aprovação docente comprovada. O validador rejeita campos
+desconhecidos, ausentes ou duplicados, unidades diferentes, valores não finitos,
+geometria inconsistente e limites incoerentes.
+
+O SysML local `Projeto1_SysML/Projeto1_VooQuadrado.sysml` é uma referência
+preliminar preservada. Suas classes Kotlin propostas não foram traduzidas
+automaticamente nem atualizadas. A divisão Python mantém os conceitos de
+estado local, adaptador e tempo; missão, controle, supervisão e registro ainda
+precisam de implementação e atualização explícita da alocação no modelo.
