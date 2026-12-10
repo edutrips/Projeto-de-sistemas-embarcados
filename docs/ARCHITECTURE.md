@@ -1,7 +1,7 @@
 # Arquitetura Python — CORE-01
 
-Fundação implementada para os dois projetos da PSI3442. Apenas os contratos,
-relógios, configuração da Questão 1, backend inerte e CLI estão disponíveis.
+Fundação implementada para os dois projetos da PSI3442. Inclui contratos,
+relógios, configuração da Questão 1, backend inerte, gerador matemático e CLI.
 Não há execução de missão, dinâmica de simulação ou controle de aeronave.
 
 ## Responsabilidades e dependências
@@ -11,19 +11,19 @@ Não há execução de missão, dinâmica de simulação ou controle de aeronave
 | `core.types` | Dataclasses imutáveis, qualidade por campo, estados, pedidos e resultados | Implementado |
 | `core.interfaces` | `DroneBackend`, contrato estrutural via `Protocol` | Implementado |
 | `core.clock` | `Clock`, `MonotonicClock`, `ManualClock`, `MissionTimer` | Implementado |
-| `core.config` | Carregamento YAML seguro e validação estrita da Questão 1 | Implementado |
+| `core.config` | Carregamento YAML seguro e validação estrita da Questão 1 e parâmetros de planejamento | Implementado |
+| `trajectory` | Segmentos e referências quinticas nominais com amostragem analítica | Implementado em SIM-01A; não controla aeronave |
 | `adapters.mock` | Conexão em memória, telemetria indisponível e erros explícitos | Implementado |
 | `cli` | Inspeção local e validação; montagem do backend de teste | Implementado |
 | `mission` | Sequência de estados e seleção de objetivos | Planejado |
-| `trajectory` | Geometria, referências de movimento e futuro modelo matemático | Planejado |
 | `estimation` | Estimar posição, velocidade, distância e incerteza | Planejado |
 | `perception` | Detecção, classificação e identidade de balões | Planejado |
 | `supervision` | Prontidão operacional, continuidade do pairado, limites e falhas | Planejado |
 | `telemetry` | Registro, correlação temporal e exportação de evidências | Planejado |
 | `visualization` | Monitoramento e reprodução | Planejado |
 
-Os diretórios planejados não foram criados: evitam-se módulos vazios e dependências
-sem uso. O núcleo usa apenas a biblioteca padrão, exceto `core.config`, que usa
+Os demais diretórios planejados não foram criados: evitam-se módulos vazios e
+dependências sem uso. O núcleo usa apenas a biblioteca padrão, exceto `core.config`, que usa
 PyYAML. A CLI carrega o parser YAML apenas ao validar configurações.
 
 ```mermaid
@@ -35,7 +35,9 @@ flowchart TD
     M[Missão e supervisão futuras] -.-> PORT
     M -.-> CLOCK
     M -.-> CFG
-    SIM[Simulação matemática futura] -.-> PORT
+    SIM[Simulação com dinâmica futura] -.-> TRAJ[Gerador matemático implementado]
+    TRAJ --> CFG
+    TRAJ --> TYPES[Tipos fundamentais]
     PX4[Adaptador PX4 futuro] -.-> PORT
     DJI[Adaptador DJI futuro] -.-> PORT
     PX4 -.-> INFRA[Infraestrutura existente PX4 / Gazebo / ROS 2]
@@ -110,6 +112,28 @@ uma missão genérica exigirá outro esquema. As verificações são propostas d
 engenharia, sem aprovação docente comprovada. O validador rejeita campos
 desconhecidos, ausentes ou duplicados, unidades diferentes, valores não finitos,
 geometria inconsistente e limites incoerentes.
+
+Os parâmetros `planning` declaram 12 s para decolagem, 12 s por deslocamento
+horizontal, 30 s para pouso e 10 Hz por padrão. Durações e frequência precisam
+ser positivas e finitas. Não há limite explícito de velocidade ou aceleração de
+planejamento; a tolerância de pairado não é usada como tal.
+
+## Gerador matemático SIM-01A
+
+`trajectory.generator` constrói os segmentos takeoff, hover, translate e land,
+respeitando o sentido de rota do perfil. Movimentos usam
+`s(u)=10u³−15u⁴+6u⁵`, com velocidade e aceleração derivadas analiticamente.
+As amostras contêm timestamp relativo com `clock_id`, identificação do segmento,
+posição, velocidade, aceleração e indicação de permanência **nominal**.
+`Acceleration3D` expressa a aceleração separadamente da velocidade.
+O agendamento é global, acrescenta fronteiras exatas e coalesce timestamps que
+coincidem numericamente, sem emitir amostras duplicadas.
+
+As quatro permanências de 60 s totalizam 240 s nominais. Com os parâmetros
+iniciais, a duração total é 330 s e a distância horizontal é 6 m. Pouso termina
+na origem em z=0. Essas são propriedades do plano; não comprovam execução física,
+permanência contínua ou adequação das durações para voo real. A amostragem
+materializada é limitada a 10 milhões de amostras para evitar exaustão de memória.
 
 O SysML local `Projeto1_SysML/Projeto1_VooQuadrado.sysml` é uma referência
 preliminar preservada. Suas classes Kotlin propostas não foram traduzidas

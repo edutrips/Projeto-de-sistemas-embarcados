@@ -10,20 +10,21 @@ demonstrado pelos testes Python desta etapa.
 
 | Etapa | Verificação | Critério / evidência | Situação |
 |---|---|---|---|
-| CORE-01 | Instalação, CLI, tipos, configuração, relógio e contrato | Pacote instalado em venv, três comandos funcionais, todos os testes aprovados, infraestrutura preservada | Executada; ver `CORE_01_REPORT.md` |
-| SIM-01 | Modelo matemático e sequência da missão | Trajeto fechado, quatro permanências contínuas, estabilização final sem nova espera; logs e tempo simulado identificados | Não iniciada |
+| CORE-01 | Instalação, CLI, tipos, configuração, relógio e contrato | Pacote instalado em venv, comandos funcionais, 48 testes aprovados, infraestrutura preservada | Executada; ver `CORE_01_REPORT.md` |
+| SIM-01A | Gerador matemático de trajetória | Geometria, continuidade quintica, amostragem, duração/distância nominais e CSV | Implementada; suíte completa atual com 66 testes aprovados |
+| SIM-01B | Simulador com dinâmica e sequência da missão | Trajeto fechado, quatro permanências contínuas em simulação, estabilização final sem nova espera; logs e tempo simulado identificados | Próximo gate; não iniciada |
 | Simulação com falhas | Ruído, atraso, lacunas, posição/velocidade ausentes, falhas de comando | Contagem reiniciada e transições de falha verificadas; sementes e parâmetros registrados | Planejada |
 | Gazebo / PX4 | Adaptador, eixos, capacidades e confirmações | Validar conversões, temporização, erro de trajetória e pouso em simulação; distinguir X500 de Mini 4 Pro | Planejada para a aplicação Python |
 | Integração sem voo | Ponte Android e telemetria do conjunto disponível | Compatibilidade documentada, comandos indisponíveis explícitos, desconexão/timeout e intervenção manual verificados | Planejada |
 | Equipamento real P1 | Altura, quadrado, pairado, retorno e pouso | Limites aprovados previamente, registros e confirmação de pouso; supervisão local | Planejada |
 | Equipamento real P2 | Percepção, aproximação e acompanhamento | Medição independente com incerteza, continuidade e falhas, após comprovação física de P1 | Planejada |
 
-SIM-01 precisa de solicitação própria. Nenhuma etapa futura é iniciada por este
+SIM-01B precisa de solicitação própria. Nenhuma etapa futura é iniciada por este
 pacote. Antes do voo real, congelar perfil e registrar aprovação docente dos
 limites, ponto geométrico e método de medição. Simulação não substitui demonstração
 física. Os 60 s reais e os 60 s de relógio manual devem permanecer identificados.
 
-## Testes automatizados CORE-01
+## Testes automatizados CORE-01 e SIM-01A
 
 ```bash
 .venv/bin/python -m unittest discover -s tests/unit -v
@@ -35,6 +36,13 @@ física. Os 60 s reais e os 60 s de relógio manual devem permanecer identificad
 | `test_config.py` | Perfil nominal/inverso, parâmetros ausentes/extras, unidades, geometria, limites, não finitos, YAML seguro, duplicação e arquivos inválidos |
 | `test_clock_backend.py` | 60 s sem espera, monotonicidade, mudança de época, avanço inválido, contrato, conexão, prontidão e operações não suportadas |
 | `test_cli.py` | Entrypoint instalado, ajuda, diagnóstico, configuração, códigos de erro, comandos futuros rejeitados e independência |
+| `test_trajectory.py` | Geometria, ordem e rota inversa, permanências nominais, distância, duração, derivadas nas extremidades, continuidade, amostragem e entradas inválidas |
+
+SIM-01A acrescenta também casos de duração e frequência ao `test_config.py`,
+e casos de `plan`, override da frequência e exportação CSV ao `test_cli.py`.
+O gerador calcula propriedades da trajetória nominal apenas; seus testes não
+comprovam movimento, dinâmica, controle, execução da permanência ou segurança
+de uma aeronave.
 
 O teste de independência importa todos os módulos, bloqueia imports das
 integrações (`rclpy`, `ros2`, `gazebo`, `gz`, `docker`, `dji`, `px4_msgs`) e

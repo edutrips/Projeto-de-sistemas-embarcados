@@ -259,7 +259,8 @@ python -m unittest discover -s tests/unit -v
 
 Python mínimo: 3.10; validado com 3.12.3. Única dependência de execução: PyYAML.
 Para o procedimento offline utilizado nesta entrega, veja o manual.
-Os comandos `plan`, `simulate`, `monitor`, `replay` e `run` ainda não existem.
+`plan` gera referências matemáticas nominais. Os comandos `simulate`, `monitor`,
+`replay` e `run` ainda não existem.
 
 O perfil configura 1,80 m de altura, arestas de 1,50 m, quatro permanências
 contínuas de 60 s e retorno a A sem segunda permanência obrigatória.
@@ -272,5 +273,13 @@ docente comprovada. Validação do arquivo não comprova execução da missão.
 - [Plano de testes e rastreabilidade](docs/TEST_PLAN.md)
 - [Proposta de integração DJI e lacunas](docs/DJI_INTEGRATION.md)
 - [Auditoria e resultados CORE-01](docs/CORE_01_REPORT.md)
+- [Estado do projeto e próximos marcos](docs/PROJECT_STATUS.md)
 
-Próximo gate: **SIM-01**, não iniciado automaticamente.
+Geração de trajetória nominal sem movimento físico:
+
+```bash
+p2-drone plan --config configs/square.yaml
+p2-drone plan --config configs/square.yaml --frequency 5 --output trajectory.csv
+```
+
+SIM-01A gera o plano matemático. Próximo gate: **SIM-01B**, não iniciado automaticamente.

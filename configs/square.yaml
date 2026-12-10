@@ -18,6 +18,12 @@ route: [A, B, C, D, A]
 dwell_s: 60.0
 return_vertex: A
 repeat_dwell_on_return: false
+# Planejamento matemático ilustrativo; não aprovado para voo real.
+planning:
+  sample_frequency_hz: 10.0
+  takeoff_duration_s: 12.0
+  horizontal_move_duration_s: 12.0
+  landing_duration_s: 30.0
 # Propostas de engenharia: aprovação docente ainda não comprovada.
 verification:
   status: engineering_proposal

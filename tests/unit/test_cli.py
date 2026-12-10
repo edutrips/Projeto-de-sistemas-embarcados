@@ -55,10 +55,37 @@ class CliTests(unittest.TestCase):
             with self.subTest(args=args):
                 self.assertEqual(self.run_cli(*args).returncode, 2)
 
-    def test_future_commands_are_not_implemented(self):
-        for command in ('plan', 'simulate', 'monitor', 'replay', 'run'):
+    def test_future_commands_remain_unimplemented(self):
+        for command in ('simulate', 'monitor', 'replay', 'run'):
             with self.subTest(command=command):
                 self.assertEqual(self.run_cli(command).returncode, 2)
+
+    def test_plan_and_csv_export(self):
+        with tempfile.TemporaryDirectory() as output_directory:
+            output = Path(output_directory) / 'trajectory.csv'
+            result = self.run_cli('plan', '--config', str(ROOT / 'configs/square.yaml'),
+                                  '--output', str(output))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn('Distância horizontal: 6 m', result.stdout)
+            self.assertIn('4 × 60 s = 240 s', result.stdout)
+            self.assertIn('Duração total nominal: 330 s', result.stdout)
+            self.assertTrue(output.is_file())
+            import csv
+            with output.open(encoding='utf-8', newline='') as stream:
+                rows = list(csv.DictReader(stream))
+            self.assertEqual(len(rows), 3301)
+            self.assertEqual(rows[0]['segment_id'], 'takeoff')
+            self.assertEqual(rows[-1]['segment_id'], 'land')
+            self.assertEqual(rows[-1]['z_m'], '0')
+
+    def test_plan_frequency_override_and_invalid_frequency(self):
+        config = str(ROOT / 'configs/square.yaml')
+        result = self.run_cli('plan', '--config', config, '--frequency', '2')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        result = self.run_cli('plan', '--config', config, '--frequency', '0')
+        self.assertEqual(result.returncode, 2)
+        result = self.run_cli('plan', '--config', config, '--frequency', 'nan')
+        self.assertEqual(result.returncode, 2)
 
     def test_no_optional_stack_or_network_needed(self):
         script = '''

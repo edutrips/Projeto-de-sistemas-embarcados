@@ -42,6 +42,13 @@ class ConfigTests(unittest.TestCase):
             with self.subTest(key=key), self.assertRaises(ConfigError):
                 parse_square_config(data)
 
+    def test_all_planning_fields_required(self):
+        for key in self.data['planning']:
+            data = deepcopy(self.data)
+            del data['planning'][key]
+            with self.subTest(key=key), self.assertRaises(ConfigError):
+                parse_square_config(data)
+
     def test_unknown_field_rejected(self):
         self.data['altitdue_m'] = 1.8
         with self.assertRaises(ConfigError):
@@ -90,6 +97,14 @@ class ConfigTests(unittest.TestCase):
             data['verification'][key] = value
             with self.subTest(key=key), self.assertRaises(ConfigError):
                 parse_square_config(data)
+
+    def test_planning_durations_and_frequency_must_be_finite_positive_numbers(self):
+        for key in self.data['planning']:
+            for value in (0, -1, float('nan'), float('inf'), True, '12', None, 10**400):
+                data = deepcopy(self.data)
+                data['planning'][key] = value
+                with self.subTest(key=key, value=repr(value)), self.assertRaises(ConfigError):
+                    parse_square_config(data)
 
     def test_invalid_yaml_duplicate_and_unsafe_tags(self):
         for contents in ('', '[', 'altitude_m: 1\naltitude_m: 2', '[]',

@@ -16,6 +16,8 @@ python -m pip install -e .
 p2-drone --help
 p2-drone diagnose
 p2-drone validate-config --config configs/square.yaml
+p2-drone plan --config configs/square.yaml
+p2-drone plan --config configs/square.yaml --frequency 5 --output trajectory.csv
 python -m unittest discover -s tests/unit -v
 ```
 
@@ -49,15 +51,18 @@ venv isolado com `pip --no-index --find-links CAMINHO`. Os testes não usam rede
 | `p2-drone --help` | Uso e comandos futuros identificados |
 | `p2-drone diagnose` | Versão Python, executável, ambiente, dependências e backend inerte |
 | `p2-drone validate-config --config ARQUIVO` | Validação de esquema, geometria, unidades e parâmetros |
+| `p2-drone plan --config ARQUIVO [--frequency HZ] [--output CSV]` | Gerar e resumir segmentos e exportar referências amostradas |
 
-Código de saída 0 indica diagnóstico executado ou configuração válida; código 2
-indica argumento, arquivo, configuração ou dependência inválidos. O diagnóstico
+Código de saída 0 indica diagnóstico executado, configuração válida ou plano
+calculado/exportado; código 2 indica argumento, arquivo, configuração, plano
+ou dependência inválidos. O diagnóstico
 é informativo e também funciona sem PyYAML, indicando a distribuição ausente.
 Nenhum comando arma aeronaves, inicia voo ou emite comandos a hardware.
 
-`plan`, `simulate`, `monitor`, `replay` e `run` estão **planejados e não
-implementados**; invocá-los produz erro de argumento. A máquina de estados,
-monitor de permanência, simulador matemático e adaptadores reais estão pendentes.
+`plan` gera referências nominais analíticas em memória/CSV; não executa voo.
+`simulate`, `monitor`, `replay` e `run` estão **planejados e não implementados**;
+invocá-los produz erro de argumento. A máquina de estados, monitor de permanência,
+simulador com dinâmica e adaptadores reais estão pendentes.
 
 ## Configuração da Questão 1
 
@@ -80,6 +85,19 @@ A tolerância horizontal deve ser menor que meia aresta, a de altura menor que
 a altitude, a lacuna menor que a permanência e não menor que o período nominal
 de registro. Valores positivos são exigidos para todos os limites.
 
+O bloco `planning` da configuração fornece frequência padrão de 10 Hz, duração
+de decolagem de 12 s, duração de deslocamento horizontal de 12 s por aresta e
+30 s para o pouso. São valores ilustrativos de planejamento matemático, não
+parâmetros aprovados para voo real. `--frequency` substitui a frequência para
+uma geração. A saída CSV contém tempo relativo, relógio, segmento, posição,
+velocidade, aceleração e marcador de permanência nominal. O perfil inicial gera
+330 s e quatro permanências nominais totalizando 240 s.
+
+Velocidade/aceleração em deslocamento não têm limites configurados nesta etapa.
+O máximo de 0,10 m/s do perfil continua sendo critério proposto para pairado,
+não limite de deslocamento. Permanência nominal no plano não significa
+permanência contínua verificada por uma máquina de estados ou telemetria.
+
 ## Testes seletivos e inspeção
 
 ```bash
@@ -87,6 +105,8 @@ de registro. Valores positivos são exigidos para todos os limites.
 .venv/bin/python -m unittest discover -s tests/unit -p test_config.py -v
 .venv/bin/python -m unittest discover -s tests/unit -p test_clock_backend.py -v
 .venv/bin/python -m unittest discover -s tests/unit -p test_cli.py -v
+.venv/bin/python -m unittest discover -s tests/unit -p test_trajectory.py -v
+git diff --cached --check
 git diff --check
 git diff --stat
 git status --short

@@ -56,6 +56,21 @@ class VerificationConfig:
 
 
 @dataclass(frozen=True)
+class PlanningConfig:
+    """Parâmetros ilustrativos do perfil matemático, sem aprovação para voo."""
+
+    sample_frequency_hz: float
+    takeoff_duration_s: float
+    horizontal_move_duration_s: float
+    landing_duration_s: float
+
+    def __post_init__(self) -> None:
+        for name in self.__dataclass_fields__:
+            if finite_number(getattr(self, name), name) <= 0:
+                raise ValueError(f"planning.{name}: deve ser positivo")
+
+
+@dataclass(frozen=True)
 class SquareConfig:
     profile: str
     altitude_m: float
@@ -66,6 +81,7 @@ class SquareConfig:
     return_vertex: str
     repeat_dwell_on_return: bool
     verification: VerificationConfig
+    planning: PlanningConfig
 
     def __post_init__(self) -> None:
         nonempty(self.profile, "profile")
@@ -92,6 +108,7 @@ class SquareConfig:
         if self.return_vertex != "A" or self.repeat_dwell_on_return is not False:
             raise ValueError("retorno deve ser a A, sem segunda permanência obrigatória")
         require_type(self.verification, VerificationConfig, "verification")
+        require_type(self.planning, PlanningConfig, "planning")
         v = self.verification
         if v.horizontal_tolerance_m >= self.edge_length_m / 2:
             raise ValueError("tolerância horizontal deve ser menor que meia aresta")
@@ -104,8 +121,9 @@ class SquareConfig:
 def parse_square_config(data: object) -> SquareConfig:
     """Valida forma, unidades SI e coerência; nenhuma conversão implícita."""
     try:
-        fields = set(SquareConfig.__dataclass_fields__)
-        root = _mapping(data, fields | {"schema_version", "reference_frame", "units"}, "config")
+        fields = set(SquareConfig.__dataclass_fields__) - {"verification", "planning"}
+        root = _mapping(data, fields | {"schema_version", "reference_frame", "units",
+                                        "verification", "planning"}, "config")
         if type(root["schema_version"]) is not int or root["schema_version"] != 1:
             raise ConfigError("schema_version: esperado inteiro 1")
         if root["reference_frame"] != "local_z_up":
@@ -123,9 +141,11 @@ def parse_square_config(data: object) -> SquareConfig:
         if not isinstance(root["route"], list):
             raise ConfigError("route: esperada lista de vértices")
         raw_verification = _mapping(root["verification"], set(VerificationConfig.__dataclass_fields__), "verification")
+        raw_planning = _mapping(root["planning"], set(PlanningConfig.__dataclass_fields__), "planning")
         kwargs = {key: root[key] for key in fields}
         kwargs.update(vertices=tuple(vertices), route=tuple(root["route"]),
-                      verification=VerificationConfig(**raw_verification))
+                      verification=VerificationConfig(**raw_verification),
+                      planning=PlanningConfig(**raw_planning))
         return SquareConfig(**kwargs)
     except (ValueError, TypeError, OverflowError) as exc:
         raise ConfigError(str(exc)) from exc
