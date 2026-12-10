@@ -647,3 +647,138 @@ A troca não inicia uma missão. O SDF Q1 foi comparado byte a byte e os arquivo
 Compose/GUI/PX4/FSM/configs Q1 permanecem inalterados. Nenhum voo foi repetido.
 O estado final desta etapa deixa Q2 ativo, desarmado, com bridge restaurado,
 e Q1 parado/preservado. Próximo gate Q2-02 não iniciado.
+
+## Q2-02 — percepção RGB, inspeção e avaliação sem voo
+
+Requer o Q2 já ativo com câmera e bridge da seção Q2-01. QGroundControl não é
+necessário para estas assinaturas; não armar. Os comandos abaixo não controlam
+a aeronave. Evidências desta execução estão em `logs/q2_02_run01`; para nova
+execução escolher diretório **novo** (as ferramentas recusam sobrescrita).
+
+Ambiente de visão separado, sem alterar `.venv`/núcleo Q1:
+
+```bash
+python3 -m venv .venv-vision
+.venv-vision/bin/python -m pip install -e '.[vision,visualization]'
+.venv-vision/bin/python -m pip check
+```
+
+Nesta sessão os primeiros downloads pip de OpenCV vieram truncados e foram
+recusados por SHA256. Baixaram-se os wheels oficiais com curl e verificaram-se os
+hashes do JSON PyPI, mantendo as verificações. A instalação efetivamente utilizada:
+
+```bash
+.venv-vision/bin/pip install --no-index --find-links /tmp/q2-vision-wheels opencv-python-headless==4.11.0.86 numpy==1.26.4 PyYAML==6.0.3
+.venv-vision/bin/pip install --no-cache-dir numpy==1.26.4 matplotlib==3.10.8
+.venv-vision/bin/pip install --no-deps -e .
+.venv-vision/bin/pip freeze > logs/q2_02_run01/vision_requirements.txt
+```
+
+Wheels `/tmp` são auxiliares da sessão; hashes oficiais/instalação e versões
+estão nas evidências. A resolução inicial de Matplotlib sem fixar NumPy foi
+interrompida antes da instalação; NumPy final permaneceu 1.26.4. Para reprodução
+futura, o extra `vision` fixa NumPy e o comando explícito acima fixa Matplotlib.
+Não desabilitar hashes nem instalar com sudo.
+
+Aquisição/percepção real utilizada (a venv compartilhada é compatível com o
+Python 3.12/Ubuntu 24.04 do container):
+
+```bash
+docker exec p2-q2-simulator /usr/local/bin/ros2-entrypoint.sh /workspace/.venv-vision/bin/python /workspace/scripts/q2_perception.py --duration 25 --output /workspace/logs/q2_02_run01/live01
+```
+
+Só assina Image, CameraInfo e `/clock`, com QoS sensor BEST_EFFORT. Usa
+`configs/perception.yaml`, não `configs/balloons.yaml`. Saídas: `observations.jsonl`
+(todos os frames processados), calibração efetiva, configuração/hash, resumo,
+originais/anotadas/máscaras por cor a cada 5 s, e `index.html` simples.
+
+```bash
+python3 -m http.server 8080 --bind 127.0.0.1 --directory logs/q2_02_run01/live01
+# Outro terminal, opcional:
+xdg-open http://127.0.0.1:8080/
+```
+
+A página mostra original/anotada e atualiza a cada 2 s; snapshots não representam
+todos os callbacks. Para inspeção mais frequente usar `--save-interval 1` em outra
+captura. Não há janela OpenCV ou servidor da aplicação. Anotações exibem cor,
+centro, bbox, distância euclidiana e INVALID; frequência é de processamento local.
+
+Reprodução offline dos cinco PNGs efetivos Q2-01 (conjunto de desenvolvimento):
+
+```bash
+.venv-vision/bin/python scripts/q2_perception.py --images logs/q2_01_run01/camera_attempt02 --calibration logs/q2_01_run01/camera_attempt02/summary.json --save-interval 0.001 --output logs/q2_02_run01/archived_development
+```
+
+Não interpreta timestamps indexados offline como freshness da câmera ao vivo.
+
+### Laboratório estático e referência independente
+
+O laboratório **move apenas os balões estáticos**, não o X500; isso é manipulação
+de teste, não comportamento autônomo. Verifica pose de repouso, limita os IDs,
+impede esfera abaixo do piso e restaura posições em `finally`. Não interromper
+abruptamente o processo; em caso de falha consultar `restoration.json` e comparar
+`original_reference.json`/`restored_reference.json`. Nunca usar estes JSONs como
+entrada da percepção ou controle.
+
+Comandos efetivamente utilizados:
+
+```bash
+docker exec p2-q2-simulator /usr/local/bin/ros2-entrypoint.sh python3 /workspace/scripts/q2_reference.py --output /workspace/logs/q2_02_run01/reference_initial.json
+# Captura live01 acima, seguida de referência final:
+docker exec p2-q2-simulator /usr/local/bin/ros2-entrypoint.sh python3 /workspace/scripts/q2_reference.py --output /workspace/logs/q2_02_run01/reference_live_end.json
+sha256sum configs/perception.yaml > logs/q2_02_run01/holdout_config.sha256
+docker exec p2-q2-simulator /usr/local/bin/ros2-entrypoint.sh /workspace/.venv-vision/bin/python /workspace/scripts/q2_lab.py --output /workspace/logs/q2_02_run01/lab_holdout --duration 3
+# O primeiro bloco bloqueou uma pose abaixo do piso e restaurou a cena.
+# Após corrigir somente a pose planejada, retomar os seis casos não adquiridos:
+docker exec p2-q2-simulator /usr/local/bin/ros2-entrypoint.sh /workspace/.venv-vision/bin/python /workspace/scripts/q2_lab.py --output /workspace/logs/q2_02_run01/lab_holdout02 --duration 3 --start-index 4
+```
+
+Na versão final, uma reprodução nova usa `--start-index 0` (padrão) para os dez
+casos já corrigidos, em diretório novo `lab_holdout...`. O analisador aceita
+blocos `lab_holdout*`, ignora casos sem aquisição concluída e verifica todos os
+retornos de cena. O plano/hash é salvo **antes** das imagens; limiares não foram
+ajustados ao holdout. Verde/azul são afastados do campo para isolar `red_01`.
+As poses reais independentes antes/depois devem conter todos os timestamps de
+imagem e permanecer estáveis (tolerância 1 µm). Essa associação é válida para o
+laboratório estático; não constitui sincronização/tracking para voo dinâmico.
+
+### Falha de stream e recuperação
+
+```bash
+# Terminal 1:
+docker exec p2-q2-simulator /usr/local/bin/ros2-entrypoint.sh /workspace/.venv-vision/bin/python /workspace/scripts/q2_perception.py --duration 8 --save-interval 2 --output /workspace/logs/q2_02_run01/interruption
+# Durante a captura, terminal 2 (somente o bridge):
+docker exec p2-q2-simulator bash -c 'sleep 3; pkill -TERM -f "^/opt/ros/jazzy/lib/ros_gz_bridge/parameter_bridge "'
+# Depois do ensaio:
+docker exec -d p2-q2-simulator bash -c 'exec /workspace/scripts/q2_bridge.sh > /workspace/logs/q2_02_run01/bridge_recovery.log 2>&1'
+docker exec p2-q2-simulator /usr/local/bin/ros2-entrypoint.sh /workspace/.venv-vision/bin/python /workspace/scripts/q2_perception.py --duration 4 --output /workspace/logs/q2_02_run01/recovery
+```
+
+Interrupção esperada: exit2 e evento `stream_timeout`; recuperação: exit0,
+42 frames válidos e três cores. Frames repetidos/antigos são rejeitados sem
+posição; relógio parado não produz validade ou permanência. O watchdog usa
+parede monotônica. Nenhuma lógica de permanência Q2 foi implementada.
+
+### Análise e testes
+
+```bash
+MPLCONFIGDIR=/tmp/p2-q2-02-mpl .venv-vision/bin/python scripts/q2_analyze.py --evidence logs/q2_02_run01 --output logs/q2_02_run01/evaluation_verified
+.venv-vision/bin/python -m unittest discover -s tests/unit -p test_balloon_perception.py -v
+MPLCONFIGDIR=/tmp/p2-q2-02-tests .venv-vision/bin/python -m unittest discover -s tests/unit -v
+# Confirmação do ambiente mínimo Q1 (pula os testes opcionais de visão):
+.venv/bin/python -m unittest discover -s tests/unit -v
+```
+
+Resultado: 193 testes aprovados na venv de visão, incluindo os 168 existentes;
+25 testes novos. JSON independente com MAE/RMSE/máximo/viés por eixo, distância,
+posição e discrepância entre proxies; JSONL de pares temporalmente associados e
+`errors_by_distance.png`. As execuções intermediárias `evaluation01`/`02` foram
+preservadas; `evaluation_verified` é o resultado completo, incluindo interrupção,
+recuperação e restauração dos dois blocos.
+
+Clearance acadêmico continua indisponível/não certificado: caixa assumida da
+percepção e colisões/cilindros da referência não representam comprovadamente a
+superfície completa. Não fornecer precisão de 5 cm a partir de erro entre proxies.
+A detecção é válida para as condições simuladas testadas; raio real desconhecido,
+oclusão disfarçada, iluminação/calibração diferentes e alvo recortado limitam o
+método. Nenhuma aproximação ou voo físico foi autorizado. Q2-03 não iniciada.

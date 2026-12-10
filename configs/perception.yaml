@@ -1,0 +1,31 @@
+schema_version: 1
+colors:
+  red: [[[0, 80, 35], [12, 255, 255]], [[170, 80, 35], [179, 255, 255]]]
+  green: [[[38, 80, 35], [85, 255, 255]]]
+  blue: [[[95, 80, 35], [135, 255, 255]]]
+morphology_kernel_px: 3
+min_candidate_area_px: 12.0
+min_area_px: 80.0
+min_circularity: 0.78
+min_solidity: 0.95
+max_axis_ratio: 1.8
+max_ellipse_residual: 0.08
+max_cone_residual_rad: 0.012
+border_margin_px: 2
+# Pixel-center contour -> approximate outer pixel-cell boundary, fixed a priori.
+boundary_offset_px: 0.5
+pixel_uncertainty_px: 1.5
+# Known nominal physical size only. No scene position/identity may be added here.
+nominal_radius_m: 0.25
+radius_uncertainty_m: 0.005
+max_source_age_s: 0.25
+future_tolerance_s: 0.02
+stream_timeout_s: 1.0
+camera_frame: q2_camera_optical_frame
+camera_translation_body_m: [0.12, 0.03, 0.242]
+# Pose of optical axes expressed in body FLU: optical (x,y,z) -> FLU (z,-x,-y).
+rotation_body_optical: [[0, 0, 1], [-1, 0, 0], [0, -1, 0]]
+# Assumed enclosing box incl. propeller sweep and camera; not mesh-certified.
+envelope_min_body_m: [-0.36, -0.36, -0.25]
+envelope_max_body_m: [0.36, 0.36, 0.30]
+envelope_assumed_error_m: 0.03

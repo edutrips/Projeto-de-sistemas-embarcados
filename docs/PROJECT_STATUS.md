@@ -28,6 +28,7 @@ comprovada. A infraestrutura Gazebo/PX4 existente simula um X500, não o DJI Min
 | PX4-02A | PASS: versão final validada em smoke e quadrado de desenvolvimento executado no Gazebo, com quatro permanências válidas, retorno, pouso e desarmamento |
 | PX4-02B | PASS: perfil oficial executado no Gazebo, quatro intervalos >=60 s e total >=240 s, retorno, pouso e desarme confirmados |
 | Q2-01 | PASS: mundo separado com X500/câmera frontal e três cores; 321 frames RGB em janela de 25 s; ausência/interrupção/recuperação verificadas sem voo |
+| Q2-02 | PASS para percepção: OpenCV/HSV, esfera calibrada, contrato FLU; 313 frames/25 s, referência estática independente e 193 testes; aproximação/5 cm pendentes |
 | Voo real | Pendente: integração, critérios aprovados e evidência física |
 
 ## SIM-01B — parâmetros e resultados observados
@@ -479,3 +480,87 @@ falhas iniciais corrigidas e teste de interrupção. A análise verificou as
 Estado final: um PX4 e um MicroXRCEAgent no Q2, pousado/desarmado, bridge
 restaurado; container Q1 parado e preservado. Comandos de voo SITL/hardware: 0.
 Próximo gate desta branch: **Q2-02**, somente mediante nova solicitação.
+
+## Q2-02 — percepção e localização relativa (10/12/2026)
+
+**PASS para percepção visual no Gazebo; aproximação autônoma, faixa de 5 cm e
+hardware físico não validados. Q2-03 não iniciada.** Branch
+`feature/balloon-mission`, HEAD `8f4e6cccae6a79a004fde69cf452e201ce17cf40`.
+Sem commits/pushes. O enunciado local, os materiais do ZIP e o exemplo ROS 1
+`tf2_Broadcast.py` da disciplina foram consultados; nenhum ROS 1 foi instalado.
+
+Pipeline independente de ROS: RGB→HSV configurável com vermelho em dois
+intervalos, morfologia 3 px, contornos/múltiplos alvos, rejeição geométrica,
+cone tangente calibrado de esfera e transformação óptico→corpo FLU com
+translação. Contratos imutáveis têm validade, motivos, valores ausentes `None`,
+incerteza de engenharia e IDs locais ao frame. A cor não identifica um alvo
+persistentemente. Não há busca, tracking, seleção, aproximação, hover ou controle.
+
+| Medida | Resultado / conjunto |
+|---|---|
+| Janela principal ao vivo | 25,017675 s parede; 313 frames distintos |
+| Detecções válidas / inválidas | 939 / 0; 313 de cada cor; zero candidatos inesperados observáveis |
+| Processamento | 12,697426 Hz de parede; média 5,726847 ms, p95 8,497992 ms |
+| Imagens Q2-01 arquivadas | 5 PNGs, 15 detecções válidas (desenvolvimento) |
+| Holdout de laboratório | 10 casos, 320 frames: 233 válidos em 7 poses, 51 observações recortadas rejeitadas, 36 frames sem alvo |
+| MAE profundidade / RMSE distância | 0,012083 m / 0,019805 m no holdout válido |
+| Erro máximo de distância | 0,049426 m (pose axial a 4,50 m) |
+| MAE lateral / vertical óptica | 0,003122 m / 0,003324 m |
+| Retorno dos balões à cena original | Conferido nos dois blocos de laboratório |
+| Regressão | 193/193: 168 anteriores +25 novos; 19,363 s na venv de visão |
+
+Os 233 frames de holdout são amostras correlacionadas de sete poses, não 233
+condições independentes. Há viés positivo de distância (0,012234 m), compatível
+com discretização de silhueta; nenhum parâmetro foi reajustado no holdout.
+As comparações usam timestamps de imagem encerrados por poses reais estáticas
+antes/depois e identidade externa conhecida por isolamento do alvo. As posições
+reais entram exclusivamente no laboratório/avaliador. A frequência declarada é
+de processamento dos callbacks, não uma medição independente de publicação DDS;
+os PNGs são snapshots a cada 5 s na captura principal. Latência é recepção local
+até conclusão, excluindo renderização/transporte/fila anterior ao callback.
+
+A captura nominal não teve interrupção. O caso curto `near_clipped` registrou
+um timeout inicial de descoberta e recuperação; seus 13 frames recebidos foram
+rejeitados por recorte. O ensaio deliberado parou apenas o bridge: 75 frames,
+225 observações antes da perda e um timeout, exit2; recuperação final 42 frames,
+126 válidas em 4,0067 s sem perdas. Uma pose planejada abaixo do piso foi
+bloqueada pelo laboratório; a cena foi restaurada e os casos restantes retomados
+em outro diretório com altura corrigida, sem repetir aquisições concluídas.
+
+Clearance continua **proxy não certificado**: percepção usa caixa no corpo;
+referência independente usa união de caixas orientadas de colisão e cilindros
+varridos das hélices. Diferença entre esses modelos tem MAE 0,073775 m e máximo
+0,123987 m; não é erro contra a superfície externa completa. MAE/máximo de
+clearance acadêmico são indisponíveis. A montagem da câmera, meshes e motores
+impedem certificação do envelope. Intervalos de incerteza usam hipóteses nominais
+(raio 0,25±0,005 m, erro de pixel 1,5 px, envelope ±0,03 m assumido), sem calibração
+estatística nem garantia para alvos reais. A 0,35 m de distância câmera-centro o
+balão recorta a imagem e sua geometria retorna ausente; a 0,45 m cabe e foi medido.
+
+Dependências isoladas em `.venv-vision`: OpenCV headless 4.11.0.86, NumPy 1.26.4,
+Matplotlib 3.10.8 para gráficos. Downloads truncados foram rejeitados por hash;
+os wheels foram verificados com SHA256 oficial. Um primeiro ensaio de regressão
+identificou import antecipado de OpenCV: corrigido por carregamento sob demanda;
+os 168 testes passam também no ambiente Q1 sem OpenCV (25 novos opcionais pulados).
+Nenhum código/configuração Q1, PX4, Android, cenário Q2-01 ou evidência anterior foi
+alterado; o manifesto SHA256 foi conferido sem divergências.
+
+Evidência: `logs/q2_02_run01/`, principalmente `live01/`, `lab_holdout*/`,
+`evaluation_verified/analysis.json`, `matched_observations.jsonl`,
+`errors_by_distance.png`, `vision_tests.log`, `regression_final.log` e
+`report.txt`. X500 final pousado/desarmado, um PX4/um Agent/um bridge;
+GCS ausente e preflight bloqueado, sem contorno ou alteração de segurança.
+Nenhum comando de voo SITL ou hardware foi enviado. Q1 continua parado/preservado.
+
+Próximo gate: **Q2-03**, ainda não iniciado. Antes de autorizar aproximação:
+associação temporal conservadora, freshness/watchdog no consumidor e parada por
+perda de visão; antes de permanência R04, validar envelope completo e orçamento
+de erro específico em 0–5 cm. Estes itens são pendências, não implementações desta etapa.
+
+Auditoria de preservação: ao parar o bridge antigo, seu stdout herdado acrescentou
+71 bytes de mensagem SIGTERM em `logs/q2_01_run01/bridge_recovery.log`. A cópia
+completa e o motivo foram preservados em `prior_bridge_log_with_shutdown_append.log`
+e `prior_bridge_restoration.json`; os 506 bytes originais foram identificados pelo
+SHA256 anterior à tarefa e restaurados exatamente. A análise autoritativa é
+`evaluation_verified/analysis.json`, com as 198 evidências anteriores intactas.
+`evaluation_final` permanece como registro intermediário dessa descoberta.

@@ -202,3 +202,132 @@ anteriores. O mundo Q1 foi comparado byte a byte, e Compose, GUI NVIDIA,
 adaptador/FSM/configurações Q1 permanecem intactos. Nenhum ensaio de voo Q1 foi
 repetido. A referência de geometria ainda não certifica o envelope completo ou
 a faixa R04 de 5 cm; isso não é critério de aprovação da aquisição Q2-01.
+
+## Q2-02 — percepção, geometria e avaliação independente
+
+Resultado em 10/12/2026: **PASS para percepção**; aproximação autônoma/5 cm/
+hardware físico não aprovados. Evidência `logs/q2_02_run01/`.
+
+### Testes unitários e sintéticos
+
+`tests/unit/test_balloon_perception.py`: 25 testes novos, 25/25 aprovados.
+Fixtures usam RGB/HSV e interseção analítica raio–esfera independente do ajuste
+por cone; casos contínuos de raios tangentes verificam a matemática sem raster.
+Cobrem:
+
+- Três cores, vermelho nos dois lados de Hue, múltiplos alvos da mesma cor,
+  IDs diferentes no frame e entre frames, sem tratá-los como tracking.
+- Esfera axial, fora do eixo, próxima a 0,45 m, diversos tamanhos e posição 3D;
+  distância euclidiana, superfície da esfera e intervalo condicionado ao modelo.
+- Ruído, alvo ausente, escuro abaixo do limiar, pequeno, oclusão pela metade,
+  forma não esférica/fragmentação e recorte nas bordas; geometria inválida ausente.
+- Formato de imagem/timestamp/calibração inválidos; repetição, regressão,
+  idade/futuro e clock inválido. JSON não admite NaN; ausência é `None`.
+- Transformação óptico→FLU com translação, handedness, inversa, rejeição de
+  reflexão, montagem/câmera orientadas por yaw e cone fora do eixo.
+- Distância independente a caixa orientada e cilindro varrido do rotor,
+  clearance direcional em vez de raio constante, sempre não certificado.
+- Rejeição de coordenadas de cenário na configuração; contrato sem ROS;
+  validação de referência estática rejeita movimento entre amostras.
+
+Regressão de visão: **193/193**, 19,363 s. Preserva todos os 168 existentes,
+inclusive importação de todos os módulos sem hardware/rede e a Q1 sem OpenCV.
+Ambiente mínimo `.venv`: os 168 anteriores aprovados, testes opcionais de visão
+pulados; não houve instalação ou alteração no ambiente Q1. A falha intermediária
+de import antecipado está preservada em `regression_core.log` e foi corrigida
+com imports sob demanda, sem alterar o teste existente.
+
+Comandos de reprodução em MANUAL.md; principais:
+
+```bash
+.venv-vision/bin/python -m unittest discover -s tests/unit -p test_balloon_perception.py -v
+MPLCONFIGDIR=/tmp/p2-q2-02-tests .venv-vision/bin/python -m unittest discover -s tests/unit -v
+.venv/bin/python -m unittest discover -s tests/unit -v
+```
+
+### Imagens efetivas e perda de observação
+
+Cinco PNGs antigos Q2-01: 15 detecções válidas; usados só para desenvolvimento.
+Configuração/hash congelado antes dos casos de laboratório, sem alterações
+retrospectivas: `1bd8792ee3995bddfaaa64a298b4f6274e533d3f5ab68da32a5e4e8b703adb86`.
+
+Captura `live01`: 25,017675 s de parede, 313 frames, 939 detecções válidas (313
+por cor), zero inválidos, perdas, repetidos ou candidatos inesperados observáveis
+nesse cenário. Associação independente por cor+identidade conhecida funciona
+porque há um alvo de cada cor; não se afirma identidade persistente no detector.
+Processamento 12,697426 Hz, latência local média 5,726847 ms, p95 8,497992 ms.
+Intervalo fonte simulação 3192,688–3217,240 s; recepção/watchdog monotônicos.
+PNGs são snapshots de 5 s, JSONL registra todos os callbacks processados;
+frequência DDS de publicação e latência sensor→callback não foram isoladamente
+medidas. Zero falso positivo observável não estima precisão universal.
+
+Interrupção deliberada somente do bridge durante captura de 8 s: 75 frames,
+225 detecções, um timeout, exit2. Recuperação: 42 frames/126 detecções em 4,006678 s,
+zero perdas, exit0. Repetição/staleness/clock congelado são verificados nos testes
+sintéticos, sem mensagens injetadas como substituto de validação visual real.
+Um caso holdout curto teve timeout inicial de descoberta e recuperação
+(`near_clipped`); não omitir essa ocorrência. Não houve crédito de hover (nenhuma
+máquina de estados Q2 nesta etapa).
+
+### Holdout estático Gazebo e referência
+
+Manipulação exclusivamente de laboratório: somente posições dos balões via
+serviço Gazebo, X500 imóvel no chão. As posições reais nunca entram no detector,
+que roda em processo separado recebendo imagem/calibração/configuração perceptual.
+Planos são salvos antes da aquisição; divisão desenvolvimento/holdout explícita.
+Uma pose que atravessaria o piso foi bloqueada; `finally` restaurou a cena. O
+segundo bloco retomou só os casos restantes, corrigindo a pose, sem mudar filtros.
+
+| Caso | Centro óptico planejado (m) | Frames | Válidos / inválidos | Erro de distância absoluto (m) |
+|---|---|---:|---:|---:|
+| near_axis | (0, 0, 0,70) | 35 | 35 / 0 | 0,001435 |
+| mid_axis | (0, 0, 1,40) | 32 | 32 / 0 | 0,005892 |
+| far_axis | (0, 0, 4,50) | 31 | 31 / 0 | 0,049426 |
+| right_off_axis | (0,70, −0,15, 2,00) | 37 | 37 / 0 | 0,014642 |
+| left_off_axis | (−0,80, 0,15, 2,70) | 29 | 29 / 0 | 0,014801 |
+| near_off_axis | (0,35, 0,05, 0,90) | 36 | 36 / 0 | 0,002106 |
+| near_complete | (0, 0, 0,45) | 33 | 33 / 0 | 0,000993 |
+| near_clipped | (0, 0, 0,35) | 13 | 0 / 13 | ausente; recorte |
+| edge_clipped | (1,40, 0, 1,00) | 38 | 0 / 38 | ausente; recorte |
+| no_target | fora da imagem | 36 | 0 / 0 | ausente; sem detecção |
+
+Total: 320 frames; 233 observações válidas em sete poses e 51 inválidas.
+Imagens entre referências independentes antes/depois; estabilidade de posição
+até 1 µm e orientação até 1e−6. Zero associações fora do intervalo, cores
+ambíguas ou candidatos inesperados. Os dois blocos tiveram retorno de cena
+conferido. Amostras de uma mesma pose são fortemente correlacionadas; não usar
+N=233 como quantidade de condições independentes.
+
+| Erro assinado estimativa−referência | MAE (m) | RMSE (m) | Máximo absoluto (m) | Viés (m) |
+|---|---:|---:|---:|---:|
+| Profundidade óptica | 0,012083 | 0,019652 | 0,049411 | +0,012083 |
+| Distância euclidiana | 0,012234 | 0,019805 | 0,049426 | +0,012234 |
+| Lateral óptica X | 0,003122 | 0,004468 | 0,008920 | −0,002649 |
+| Vertical óptica Y, para baixo | 0,003324 | 0,004226 | 0,008499 | −0,003324 |
+
+Os intervalos condicionados de alcance contiveram a referência em todos os 233
+frames válidos; isso não calibra uma probabilidade ou garante novas condições.
+Posição 3D/FLU tem erro máximo 0,050771 m. Referência usa pose real e geometria
+carregada, não a saída do detector. O cálculo independente do proxy foi testado
+com caixas rotacionadas e cilindros de hélices. Diferença entre proxy AABB
+perceptual e proxy colisão+rotor: MAE 0,073775 m, máximo 0,123987 m, viés negativo;
+não corresponde ao erro do envelope completo. Métricas de clearance completo
+são `null` no JSON e não são fabricadas.
+
+Análise: `evaluation_verified/analysis.json`, pares em JSONL e gráfico de erro por
+distância. Para reprodução usar diretório de saída novo:
+
+```bash
+MPLCONFIGDIR=/tmp/p2-q2-02-mpl .venv-vision/bin/python scripts/q2_analyze.py --evidence logs/q2_02_run01 --output logs/q2_02_run01/evaluation_verified
+```
+
+### Limites de aprovação
+
+PASS comprova percepção/transformações/medidas relativas no cenário testado.
+Não comprova busca autônoma, identidade temporal, envelope completo, distância
+R04 de 0–5 cm ou aeronave física. Não há referência suficiente para métricas de
+clearance absoluto do envelope externo. O mínimo necessário antes de certificar
+R04 é validar esse envelope (hélices/câmera/motores), suas incertezas e ensaiar
+curta distância com variação de pose, iluminação e oclusão. Q2-03 não iniciada.
+Nenhum comando SITL de armamento/voo, nenhuma alteração de failsafe, nenhum
+comando físico, commit ou push. Manifesto anterior conferido sem divergências.

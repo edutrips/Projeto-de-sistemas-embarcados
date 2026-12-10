@@ -4,7 +4,8 @@ Fundação implementada para os dois projetos da PSI3442. Inclui contratos,
 relógios, configuração da Questão 1, backend inerte, gerador matemático,
 simulador cinemático incremental, FSM Q1 e CLI. A Q1 foi validada no backend
 cinemático e no PX4/Gazebo; integração com aeronave física continua pendente.
-Q2-01 acrescenta cenário e aquisição RGB embarcada, sem missão Q2 ou voo.
+Q2-01 acrescenta cenário e aquisição RGB embarcada. Q2-02 acrescenta percepção
+OpenCV opcional e observações relativas tipadas, sem missão Q2 ou voo.
 
 ## Responsabilidades e dependências
 
@@ -461,3 +462,125 @@ câmera. O raio varrido das caixas de hélice é ~0,139872 m; cada centro fica e
 Distância entre centros e distância à câmera são diferentes da menor distância
 superfície do balão ↔ envelope completo exigida em R04. Não há certificação de
 5 cm nem equivalência geométrica/dinâmica/sensorial com o Mini 4 Pro.
+
+## Q2-02 — observação visual modular
+
+O núcleo da Q1 e seus adaptadores não importam visão. Os módulos novos podem
+ser importados no ambiente mínimo; NumPy/OpenCV só são carregados ao utilizar
+visão ou geometria numérica. O extra `vision` fixa `opencv-python-headless==4.11.0.86`
+e `numpy==1.26.4`, compatível com o NumPy do ROS Jazzy, em venv separada.
+
+| Módulo | Responsabilidade / fronteira |
+|---|---|
+| `perception.observations` | Dataclasses imutáveis sem ROS/NumPy/OpenCV; timestamps, IDs por frame, cor, silhueta, geometria opcional, validade e incerteza |
+| `perception.detector` | RGB/HSV, intervalos YAML sem posições do cenário, máscaras, contornos, filtros e observações múltiplas |
+| `perception.geometry` | Calibração pinhole/distorção, cone tangente esférico, transformações rígidas próprias e proxy AABB |
+| `perception.ros_detector` | Apenas assinaturas Image/CameraInfo/Clock; reutiliza `rgb_bytes`/`save_png` Q2-01; JSONL/PNGs/HTML headless |
+| `validation.balloon_metrics` | Referência independente de poses/colisões, envelopes orientados e estatísticas; nunca importado pela percepção |
+| `scripts/q2_lab.py` | Ensaio Gazebo estático, somente `set_pose` nos três balões, restauração em `finally`; processo de percepção separado |
+| `scripts/q2_analyze.py` | Associação offline por intervalo temporal estático e identidade externa, erros, JSON e gráfico |
+
+### Geometria, unidades e incerteza
+
+Balões efetivos: esferas visuais/de colisão de raio 0,25 m. Os parâmetros
+intrínsecos efetivos vêm de CameraInfo (640×480, fx=269,9681663513,
+fy=269,9681854248, cx=320, cy=240; plumb_bob, D=0). Nenhum ROI, filtro ou escolha
+de alvo usa posições reais. A configuração de percepção contém apenas faixas,
+limiares, dimensão nominal e montagem; campos desconhecidos são rejeitados.
+
+Contornos são corrigidos em 0,5 pixel para aproximar a fronteira da célula
+rasterizada (convenção fixada antes da avaliação, sem ajuste no holdout).
+`undistortPoints` fornece raios calibrados, normalizados para unidade. Para uma
+esfera, todos os raios tangentes satisfazem `n·r=cos(α)`. Ajusta-se esse plano por
+mínimos quadrados totais/SVD; `n` é a direção do centro e `α` o semiângulo do cone.
+A distância euclidiana é `ρ=R/sin(α)` e a posição óptica `p=ρn`. Isso considera
+perspectiva esférica e deslocamento fora do eixo; profundidade é `p.z`, diferente
+de `ρ`. Distância câmera–superfície é `ρ−R` e não mede drone–balão.
+
+Elipse aparente serve à validação/visualização; não é tratada como círculo
+axial para calcular alcance. Circularidade, solidez, razão de eixos, resíduos de
+elipse e do cone rejeitam silhuetas inconsistentes. O indicador `geometric_quality`
+é heurístico em [0,1], sem interpretação probabilística. Mudanças de iluminação
+que saem das faixas HSV causam ausência/rejeição; não há robustez universal ou
+reconhecimento semântico. Uma oclusão que ainda imite silhueta esférica pode não
+ser identificável monocularmente; nenhuma certificação decorre do score.
+
+Intervalo de alcance: variar raio em ±0,005 m e semiângulo em
+`atan(1,5/min(fx,fy))`. O limite de posição soma erro radial e angular; o intervalo
+de clearance soma também incerteza de raio e ±0,03 m **assumido** para o envelope.
+São limites de engenharia condicionados ao modelo, não intervalos de confiança
+calibrados ou garantia matemática de todos os vieses do ajuste/rasterização.
+Raio real variável/desconhecido, distorção errada, silhueta parcial e calibração
+física diferente invalidam a interpretação de escala.
+
+### Referenciais
+
+Metros e radianos, rotações próprias de mão direita. Óptico: X direita, Y baixo,
+Z frente; corpo FLU: X frente, Y esquerda, Z cima. Com a montagem atual:
+
+```text
+p_body = R_body_optical * p_optical + t_body_camera
+R_body_optical = [[0,0,1],[-1,0,0],[0,-1,0]]
+t_body_camera = [0.12,0.03,0.242] m
+p_body = [Zopt+0.12, -Xopt+0.03, -Yopt+0.242]
+```
+
+Montagem física FLU identidade não é identidade óptico→FLU. `RigidTransform`
+verifica ortonormalidade/determinante +1 e oferece inversão; permite futura
+composição corpo→local com pose observada no mesmo instante. Nesta etapa não há
+necessidade de localizar alvos no mundo ou importar ground truth no consumidor.
+Conversões ENU/NED continuam exclusivamente na fronteira já existente de
+`adapters.px4.coordinates`; nenhuma conversão PX4 foi duplicada. Testes analíticos
+cobrem sinais, handedness, inversão, yaw e esferas fora do eixo. Referência real
+conferiu rotação e translação a erros numéricos <1e−15.
+
+### Contrato, freshness e perda
+
+`FrameObservations` contém sequência, timestamp de imagem, recepção e conclusão,
+validade do frame, motivos e tupla de `BalloonObservation`. Cada observação contém
+centroide/bbox/diâmetro aparente/área/circularidade/qualidade e geometria opcional
+óptica/FLU, bearings, distâncias, intervalos e motivos. Identificador `frame:index`
+é temporário; cor não é identidade persistente. Não há associação temporal ou
+tracking. Informação ausente é `None`, jamais uma posição zero inventada.
+
+Frames com formato/calibração/frame_id inválidos, timestamp ausente/repetido/
+regressivo, idade >0,25 s ou avanço >0,02 s em relação a `/clock` são rejeitados.
+Clock sem atualização por >1 s invalida a freshness. Imagens válidas sem balões
+retornam lista vazia e `no_detections`. Contornos recortados, pequenos ou
+inconsistentes mantêm somente características visuais e motivos; posição,
+range e clearance ficam ausentes. Ruído <12 px² é descartado e contado.
+Watchdog de 1 s usa parede monotônica e só é renovado por frame válido: repetição
+ou pausa não mantém observação utilizável. O consumidor futuro deve respeitar
+validade/tempo e perda do stream; nenhum hover é contado aqui.
+
+Timestamp de imagem e `/clock`: simulação Gazebo. Recepção, processamento e
+watchdog: host monotônico. Latência exclui tempo anterior ao callback; frequência
+medida é de callbacks processados, não publicação DDS independentemente medida.
+Todas as observações vão ao JSONL, snapshots/máscaras têm cadência separada.
+Modo offline não afirma freshness física nem idade em relação à simulação atual.
+
+### Clearance e referência externa
+
+Percepção: distância assinada esfera→caixa no corpo, limites
+`[-0,36,-0,36,-0,25]` a `[0,36,0,36,0,30]` m. É dependente da direção, inclui uma
+margem nominal para discos/hélices/câmera e é um proxy conservador assumido,
+sem validação do envelope externo completo. Não usa subtração de raio fixo do
+drone em qualquer orientação. Valores negativos indicam interseção **do proxy**.
+`clearance_certified=false` é invariável.
+
+Referência: poses reais ENU e montagem real do Gazebo; transformação calculada
+independentemente com quaternions/RPY. Distância mínima à união de caixas de
+colisão orientadas e cilindros finitos varridos pelos rotores, menos raio da
+esfera. Não usa `sphere_box_clearance`, cone ou posição estimada da percepção.
+Mesh/carcaças/motores/câmera completos não estão certificados. Comparar os proxies
+quantifica discrepância de modelos, não precisão do requisito de superfície
+completa. O relatório mantém métricas de clearance completo ausentes. A menor
+intervenção necessária é validar um envelope externo conservador, inclusive
+hélices e câmera, e medir erros em curtas distâncias sob variação de pose e imagem.
+Nenhuma aproximação física é autorizada por esta etapa.
+
+Referências de implementação: [modelo pinhole e undistortPoints do OpenCV](https://docs.opencv.org/4.x/d9/d0c/group__calib3d.html)
+e [material tf2 da disciplina](https://github.com/SkyRats/psi3442/tree/master/10a_aula/learning_tf2).
+O exemplo ROS 1 foi usado para conferir composição pai/filho, timestamps e
+quaternions; transformações explícitas testadas evitam introduzir ROS 1 ou uma
+árvore TF sem necessidade.

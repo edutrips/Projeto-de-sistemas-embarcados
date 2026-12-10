@@ -12,6 +12,7 @@ dependencies = ["PyYAML>=6.0,<7"]
 
 [project.optional-dependencies]
 visualization = ["matplotlib>=3.9,<4"]
+vision = ["opencv-python-headless==4.11.0.86", "numpy==1.26.4"]
 
 [project.scripts]
 p2-drone = "p2_drone.cli:main"
