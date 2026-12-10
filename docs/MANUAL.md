@@ -336,7 +336,7 @@ docker compose exec -T simulator /usr/local/bin/ros2-entrypoint.sh python3 /work
 
 `--sim-config` é exclusivo do backend cinemático e desnecessário no PX4. O perfil
 oficial continua em `configs/square.yaml`, sem redução das permanências; sua
-execução exige validação posterior. A missão PX4 reutiliza `MissionController`.
+execução foi validada em PX4-02B, conforme a seção correspondente. A missão PX4 reutiliza `MissionController`.
 O smoke reutiliza o mesmo adaptador, `TrajectorySegment`, `TelemetryGuard` e
 `ContinuousHover`, sem outro controlador Offboard.
 
@@ -411,3 +411,79 @@ o último valor do intervalo no instante em que o CSV já muda de fase. Nenhuma
 pausa foi provocada em voo: testes de fonte repetida e lacunas verificam que
 essas condições o monitor não credita permanência. O perfil oficial de 60 s
 por vértice continua pendente. Próximo gate PX4-02B não iniciado.
+
+## PX4-02B — perfil oficial no Gazebo
+
+Esta execução usa `configs/square.yaml`: altitude nominal 1,80 m, lado 1,50 m,
+quatro permanências contínuas >=60 s (total >=240 s), retorno a A sem nova espera,
+pouso e desarmamento. Diretório exclusivo: `logs/px4_02b_run01/`. O manifesto
+`previous_evidence.sha256.json` verifica todos os arquivos de evidência anteriores.
+Comandos efetivamente usados no host:
+
+```bash
+docker compose ps
+docker compose exec -T simulator /usr/local/bin/ros2-entrypoint.sh python3 /workspace/scripts/px4_cli.py diagnose --backend px4 --output /workspace/logs/px4_02b_run01/diagnose.json
+docker compose exec -T simulator /usr/local/bin/ros2-entrypoint.sh python3 /workspace/scripts/px4_cli.py mission --backend px4 --allow-sitl-flight --config /workspace/configs/square.yaml --mission-config /workspace/configs/mission.yaml --output /workspace/logs/px4_02b_run01/official.csv
+```
+
+A primeira preparação terminou antes de armar por `command_ack_timeout`: um ACK
+aceito foi descartado porque a sincronização DDS o colocou ~3,2 ms no futuro em
+relação ao host. A conversão passou a descontar uma margem fixa conservadora de
+20 ms de todos os timestamps de fonte normalizados. Isso aumenta a idade dos
+dados, mantendo o limite de 0,25 s; não altera diferenças entre timestamps,
+durações contínuas ou tolerâncias de posição/velocidade. Regressão e diagnóstico
+passivo validaram a correção antes da nova tentativa. Timestamp DDS original,
+recebimento e margem ficam registrados, preservando a rastreabilidade temporal.
+
+```bash
+.venv/bin/python -m unittest discover -s tests/unit -v
+docker compose exec -T simulator /usr/local/bin/ros2-entrypoint.sh python3 /workspace/scripts/px4_cli.py diagnose --backend px4 --output /workspace/logs/px4_02b_run01/diagnose_clock_guard.json
+docker compose exec -T simulator /usr/local/bin/ros2-entrypoint.sh python3 /workspace/scripts/px4_cli.py mission --backend px4 --allow-sitl-flight --config /workspace/configs/square.yaml --mission-config /workspace/configs/mission.yaml --output /workspace/logs/px4_02b_run01/official_attempt02.csv
+```
+
+Esses são nomes históricos; use outro diretório em futuras execuções para
+preservá-los. A preparação confirma novamente modo, preflight, armamento e
+telemetria. Nenhum parâmetro/failsafe ou requisito oficial foi alterado.
+
+A altura representa o ponto virtual dos pés, relativo à pose observada do
+corpo/IMU pousado na captura da origem; não certifica a altura absoluta do corpo
+em relação ao piso. A missão usa `host-monotonic` e timestamps de fonte DDS
+normalizados, com margem conservadora de 20 ms. São durações no domínio do host;
+`/clock` ROS não está disponível. Amostras passivas de `/world/default/clock`
+do Gazebo são avaliação temporal independente em uma janela do voo; não são
+usadas para contagem e não cobrem a duração integral da missão. A estimativa
+boot PX4 recuperada do timesync permanece identificada como estimativa, sem
+ser confundida com essas amostras independentes do Gazebo. Não houve
+mudança deliberada de velocidade/pausa do simulador. Fonte repetida, desatualizada
+ou inválida não pode gerar crédito de hover.
+
+A frequência DDS corresponde às mensagens de posição recebidas (~50 Hz); a
+frequência de evidência corresponde às amostras da FSM gravadas no CSV (~10 Hz).
+As duas são calculadas separadamente na análise. Velocidade vertical pré-contato
+é a última amostra válida anterior à borda do detector de contato; a latência do
+detector limita sua interpretação e não certifica a velocidade no impacto exato.
+
+Análise independente e gráficos reutilizam leitor/figura SIM-01C:
+
+```bash
+MPLCONFIGDIR=/tmp/p2-px4-02b-mpl .venv/bin/python logs/px4_02b_run01/analyze.py
+```
+
+O script reconstrói os intervalos a partir de amostras, eventos, posição,
+velocidade, idade e timestamps; confere cada intervalo >=60 s e total >=240 s.
+`analysis.json` registra métricas, limites temporais/geométricos e transições.
+`official_overview.png` reúne XY, 3D, posição, altitude, erros e velocidades;
+`official_hover_evidence.png` mostra continuidade e rapidez; `official_states.png`
+mostra estados/transições. CSV/JSONL preservam referências e telemetria completa;
+nenhum ground truth é adquirido ou usado para decisão. O manifesto
+`implementation_final.sha256.json` identifica código/configurações do voo após
+a correção; o manifesto inicial permanece preservado.
+
+Resultado desta execução: COMPLETED, 329.002210 s incluindo desarme,
+240.305909 s válidos acumulados. A/B/C/D: A=60.103419 s, B=60.103458 s, C=60.095492 s, D=60.003540 s.
+Máximos em HOVER: XY 0.065180331 m,
+Z 0.036303449 m, rapidez 0.054383415 m/s;
+zero resets, falhas ou amostras inválidas. DDS 50.000152 Hz e registro
+FSM 10.000000 Hz são métricas distintas. Retorno, pouso e
+desarmamento confirmados. Regressão: 156/156 host e 40/40 no container ROS.
+Perfil oficial/tolerâncias preservados. Próximo gate DJI-01 não iniciado.

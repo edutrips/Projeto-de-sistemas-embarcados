@@ -19,11 +19,15 @@ class PX4Backend:
     pendente e à identidade desta aplicação; estado observado confirma execução.
     """
     def __init__(self, transport, *, clock=None, wall_time=time.time, authorized=False,
-                 sitl_evidence=None):
+                 sitl_evidence=None, source_clock_guard_s=.02):
         self.transport = transport
         self.clock = clock or MonotonicClock()
         self.wall_time = wall_time
         self.wall_offset = wall_time() - self.clock.now().seconds
+        # DDS timesync may lead realtime slightly (observed +3.2 ms in SITL).
+        # A constant conservative shift makes ages older, never newer. It cancels
+        # in source-time differences, so it grants no extra hover duration.
+        self.source_clock_guard_s = finite_number(source_clock_guard_s, 'source_clock_guard_s', minimum=0)
         self.authorized = authorized
         self.sitl_evidence = sitl_evidence
         self.lock = threading.RLock()
@@ -47,7 +51,8 @@ class PX4Backend:
         self.transport.receiver = self.receive
 
     def stamp(self, raw):
-        return Timestamp(raw / 1e6 - self.wall_offset, self.clock.now().clock_id)
+        return Timestamp(raw / 1e6 - self.wall_offset - self.source_clock_guard_s,
+                         self.clock.now().clock_id)
 
     def event(self, code, **detail):
         self.events.append(dict(timestamp_s=self.clock.now().seconds, code=code, **detail))
@@ -67,7 +72,8 @@ class PX4Backend:
                 self.failure = 'estimator_reference_reset'
             self.messages[key], self.received[key], self.source[key] = message, now, stamp
             raw = dict(topic=key, received_monotonic_s=now.seconds,
-                       px4_ros_timestamp_us=message.timestamp, normalized_source_s=stamp.seconds)
+                       px4_ros_timestamp_us=message.timestamp, normalized_source_s=stamp.seconds,
+                       source_clock_guard_s=self.source_clock_guard_s)
             for name in ('timestamp_sample', 'x', 'y', 'z', 'vx', 'vy', 'vz', 'xy_valid',
                          'z_valid', 'v_xy_valid', 'v_z_valid', 'arming_state', 'nav_state',
                          'pre_flight_checks_pass', 'failsafe', 'landed', 'ground_contact',

@@ -53,6 +53,7 @@ def report(backend, transport, environment):
     land = backend.messages.get('land')
     return dict(environment=environment, interfaces=transport.endpoint_report,
         clock='host-monotonic; PX4 DDS epoch converted using fixed realtime-minus-monotonic offset',
+        source_clock_guard_s=backend.source_clock_guard_s,
         simulation_clock='ROS /clock absent; realtime execution; pause/stale telemetry interrupts hover',
         telemetry_count=len(stamps), telemetry_frequency_hz=(len(stamps)-1)/(stamps[-1]-stamps[0]) if len(stamps)>1 else None,
         maximum_telemetry_gap_s=max(gaps, default=None),

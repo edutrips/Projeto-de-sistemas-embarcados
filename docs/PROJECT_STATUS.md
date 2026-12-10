@@ -26,6 +26,7 @@ comprovada. A infraestrutura Gazebo/PX4 existente simula um X500, não o DJI Min
 | MISSION-01 | FSM Q1 concluída no backend cinemático incremental, com permanências observadas, falhas essenciais e logs separados |
 | PX4-01 | Adaptador ROS 2/Offboard implementado; smoke SITL concluído com pouso e desarmamento; percurso quadrado completo pendente |
 | PX4-02A | PASS: versão final validada em smoke e quadrado de desenvolvimento executado no Gazebo, com quatro permanências válidas, retorno, pouso e desarmamento |
+| PX4-02B | PASS: perfil oficial executado no Gazebo, quatro intervalos >=60 s e total >=240 s, retorno, pouso e desarme confirmados |
 | Voo real | Pendente: integração, critérios aprovados e evidência física |
 
 ## SIM-01B — parâmetros e resultados observados
@@ -105,9 +106,9 @@ precisam de verificação. Preservar `AGENTS.md`.
 
 ## Pendências e próximos passos
 
-- Próximo gate: PX4-02B, somente mediante solicitação futura. Preservar os
-  registros do quadrado de desenvolvimento PX4-02A e os critérios oficiais;
-  o perfil de 60 s por vértice e hardware físico não foram executados.
+- Próximo gate: DJI-01, somente mediante solicitação futura. Preservar as
+  evidências oficiais PX4-02B e preparar a integração física em etapa própria;
+  hardware real permanece sem comandos ou validação nesta etapa.
 - Definir, aprovar e congelar limites antes de qualquer integração física.
 - Validar separadamente interface Android/DJI; não presumir compatibilidade.
 - Questão 2, testes físicos e evidências de voo permanecem pendentes.
@@ -322,3 +323,97 @@ recebidas. Nenhum commit, push ou branch criado. Nenhum pacote instalado,
 Compose reconstruído ou parâmetro de segurança alterado. `git diff --check`
 passou. Veredito: **PASS**, sustentado pelo voo completo efetivamente executado
 no Gazebo. Perfil oficial não executado. Próximo gate **PX4-02B**, não iniciado.
+
+## PX4-02B — perfil oficial executado no Gazebo
+
+Em 10/12/2026, branch `feature/px4-adapter`, HEAD
+`2a250cae49e476b3edeaf5e1279c9e823febbc70`. Arquivos rastreados inicialmente
+limpos; evidências PX4-01/PX4-02A e arquivos não rastreados foram preservados.
+Um único PX4 SITL X500 e um MicroXRCEAgent, GCS conectado, telemetria válida,
+interfaces/QoS/hashes conferidos. Perfil `configs/square.yaml` confirmado:
+1,80 m, lados de 1,50 m, A/B/C/D com 60 s, retorno a A sem nova permanência.
+
+A primeira preparação foi recusada antes do armamento (`official.csv.px4.json`):
+ACK aceito apareceu ~3,2 ms no futuro por incerteza da sincronização DDS. A
+conversão agora subtrai margem fixa conservadora de 20 ms dos timestamps de
+fonte normalizados. A idade fica maior, com o mesmo limite de 0,25 s; diferenças
+de timestamps e duração de hover não mudam. Não há clamp por recebimento nem
+crédito extra de permanência. Timestamps originais e margem são preservados.
+Regressão (156 testes host e 40 ROS) e diagnóstico passivo passaram; a sequência
+completa de preflight/ACK/Offboard/armamento e o voo oficial validaram o ajuste.
+Nenhuma tolerância de voo, FSM, parâmetro ou failsafe foi alterado. Não houve
+voo incompleto anterior nem repetição de smoke nesta etapa.
+
+| Resultado oficial | Evidência quantitativa |
+|---|---:|
+| Missão | COMPLETED |
+| Altitude nominal / lado | 1,80 m / 1,50 m |
+| Hover contínuo A | 60.103418827 s (602 amostras) |
+| Hover contínuo B | 60.103457928 s (602 amostras) |
+| Hover contínuo C | 60.095492125 s (602 amostras) |
+| Hover contínuo D | 60.003540039 s (601 amostras) |
+| Total válido | 240.305908918 s |
+| Máximo erro XY em HOVER | 0.065180331 m |
+| Máximo erro Z em HOVER | 0.036303449 m |
+| Máxima rapidez 3D em HOVER | 0.054383415 m/s |
+| Reinícios de hover | 0 |
+| Retorno / pouso / desarmamento | Confirmados |
+| Duração incluindo espera de desarme | 329.002210230 s |
+| Duração coberta pelo CSV da FSM | 327.000002570 s |
+| Altitude máxima relativa observada | 1.817153811 m |
+| Frequência de recepção DDS de posição | 50.000152 Hz |
+| Frequência de registro das amostras FSM | 10.000000 Hz |
+| Frequência de publicação Offboard | 19.999954 Hz |
+| Amostras DDS / evidência FSM | 16828 / 3271 |
+| Amostras inválidas / eventos de falha | 0 / 0 |
+| Maior idade de fonte usada pela FSM | 0.053535022 s |
+| Maior lacuna de recepção DDS | 0.087974263 s |
+| vz anterior à borda do detector | +0.002190819 m/s |
+| Antecedência da amostra em relação ao timestamp do detector | 0.012000084 s |
+
+A análise independente reconstruiu cada intervalo a partir de amostras/eventos,
+sem presumir que duração declarada no resumo comprova continuidade: posição,
+altura, rapidez, idade e novos timestamps foram conferidos em cada ponto. Todos
+os quatro intervalos têm >=60 s, soma >=240 s, mesma época, lacunas <=0,25 s e
+zero resets. Maior lacuna entre fontes creditadas: ~0,120 s. Os máximos de erro e
+rapidez foram recalculados das posições/velocidades e conferem com o resumo.
+Transições completas terminam em RETURN A, LANDING e COMPLETED; há somente um
+hover A. AUTO_LAND foi confirmado por ACK e navegação; pouso e desarme por
+telemetria. Ground truth não foi adquirido nem fornecido ao controlador.
+
+**Referência geométrica:** X=North, Y=East, Z=Up. A altitude mede o ponto virtual
+dos pés relativo à pose observada do corpo/IMU em repouso na captura da origem.
+Não certifica altura absoluta do corpo em relação ao piso. A medida de vz é a
+última amostra válida anterior à borda de `ground_contact`; a latência do
+detector impede certificação da velocidade no instante exato do impacto.
+
+**Tempo:** a missão usa `host-monotonic` e fonte DDS normalizada com offset fixo
+realtime-minus-monotonic e margem conservadora de 20 ms. A duração de missão é
+tempo decorrido no host, incluindo espera de desarme; o hover usa diferenças
+de timestamps de fonte nesse domínio. Não é duração integral medida por
+`/clock` do Gazebo. Duas amostras passivas independentes de
+`/world/default/clock` registraram 80.328000 s simulados em
+80.328006 s do sistema (razão ~1) numa janela do voo; essa janela não cobre a
+missão inteira e não alimenta o controlador. A estimativa boot PX4 também fica
+identificada como estimativa, separada desse relógio independente. Não foi
+provocada pausa ou mudança de velocidade; dados repetidos/atrasados/inválidos
+não geram crédito e são cobertos pelos testes.
+
+Evidências específicas em `logs/px4_02b_run01/`: `official_attempt02.csv*`,
+`analysis.json`, diagnósticos, saídas de terminal, snapshots de supervisão,
+`gazebo_clock_01.json`/`02.json`, manifestos SHA-256 e script `analyze.py`.
+Gráficos inspecionados: `official_overview.png` (XY, 3D, posição/altitude,
+velocidades e erros relativos à referência), `official_hover_evidence.png`
+(intervalos válidos e rapidez) e `official_states.png` (estados/transições).
+As evidências anteriores e a implementação/configurações do voo conferem com
+os manifestos. Perfil oficial e tolerâncias permanecem intactos.
+
+Código alterado somente para a correção temporal e sua evidência:
+`adapters/px4/backend.py`, `adapters/px4/runner.py`, `tests/unit/test_px4.py`.
+Documentação atualizada: `PROJECT_STATUS.md` e `MANUAL.md`. Regressão 156/156
+no host (155 anteriores preservados), 40/40 direcionados no Python ROS do
+container; zero falhas. Nenhum pacote instalado, infraestrutura reconstruída,
+comando a hardware real, commit ou push. `git diff --check` passou.
+**PX4-02B = PASS** pelo perfil oficial completo efetivamente executado no Gazebo,
+com as limitações geométricas e temporais acima. Próximo gate **DJI-01**, não
+iniciado. Validação em SITL não equivale a demonstração física no DJI.

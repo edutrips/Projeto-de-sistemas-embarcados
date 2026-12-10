@@ -34,7 +34,7 @@ class PX4Test(unittest.TestCase):
         self.transport = FakeTransport()
         self.b = PX4Backend(self.transport, clock=self.clock,
             wall_time=lambda: self.clock.now().seconds+1000, authorized=True,
-            sitl_evidence={'model': 'gz_x500'})
+            sitl_evidence={'model': 'gz_x500'}, source_clock_guard_s=0)
         self.pos = NS(timestamp=0, timestamp_sample=0, x=4., y=-2., z=.3,
             vx=0., vy=0., vz=0., xy_valid=True, z_valid=True, v_xy_valid=True,
             v_z_valid=True, xy_reset_counter=0, z_reset_counter=0,
@@ -359,6 +359,26 @@ class PX4Test(unittest.TestCase):
         self.assertTrue(run.landing_confirmed)
         self.assertEqual(run.truth_samples,())
         self.assertTrue(self.b.auto_land_confirmed)
+
+    def test_conservative_clock_guard_handles_small_dds_lead_without_hover_credit(self):
+        self.b.source_clock_guard_s=.02
+        self.b.source.clear();self.refresh()
+        self.b.capture_origin()
+        self.b.command(176,param1=1.,param2=6.)
+        ack=NS(timestamp=int((self.clock.now().seconds+1000+.0032)*1e6),
+            command=176,result=0,target_system=245,target_component=191)
+        self.b.receive('ack',ack)
+        self.assertTrue(self.b.acknowledged())
+        self.pos.timestamp=self.pos.timestamp_sample=ack.timestamp
+        self.b.receive('position',self.pos)
+        t=self.b.read_telemetry()
+        self.assertEqual(t.position.quality,DataQuality.VALID)
+        self.assertAlmostEqual(self.clock.now().seconds-t.source_timestamp.seconds,.0168,places=5)
+        a=self.b.stamp(int((self.clock.now().seconds+1000)*1e6))
+        b=self.b.stamp(int((self.clock.now().seconds+1060)*1e6))
+        self.assertAlmostEqual(b.seconds-a.seconds,60.)
+        self.clock.advance(.24)
+        self.assertFalse(self.b.fresh('position',.25))  # conservative: uncertainty consumes age budget
 
     def test_backend_protocol(self):
         self.assertIsInstance(self.b,MissionBackend)
