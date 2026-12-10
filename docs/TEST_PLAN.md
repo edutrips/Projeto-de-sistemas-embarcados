@@ -16,7 +16,7 @@ demonstrado pelos testes Python desta etapa.
 | SIM-01C | Visualização e reprodução | Gráficos 3D/XY e diagnósticos; navegação e controles; CSV; PNG Agg; dados imutáveis | Implementada; 87 testes completos passaram; janela manual pendente (backend Agg nesta sessão) |
 | MISSION-01 | FSM Q1 e falhas essenciais no backend cinemático | Quatro permanências observadas, retorno/pouso, timeout/aborto e logs separados | Implementada; resultados e testes registrados no PROJECT_STATUS |
 | Falhas de integração | Transporte, enlace real e protocolos PX4/DJI | Correlacionar ACK, latência e estados no adaptador | Próxima integração, sem evidência física |
-| Gazebo / PX4 | Adaptador, eixos, capacidades e confirmações | Validar conversões, temporização, erro de trajetória e pouso em simulação; distinguir X500 de Mini 4 Pro | Planejada para a aplicação Python |
+| Gazebo / PX4 | Adaptador, eixos, capacidades e confirmações | Validar conversões, temporização, erro de trajetória e pouso em simulação; distinguir X500 de Mini 4 Pro | Smoke SITL executado; quadrado completo pendente |
 | Integração sem voo | Ponte Android e telemetria do conjunto disponível | Compatibilidade documentada, comandos indisponíveis explícitos, desconexão/timeout e intervenção manual verificados | Planejada |
 | Equipamento real P1 | Altura, quadrado, pairado, retorno e pouso | Limites aprovados previamente, registros e confirmação de pouso; supervisão local | Planejada |
 | Equipamento real P2 | Percepção, aproximação e acompanhamento | Medição independente com incerteza, continuidade e falhas, após comprovação física de P1 | Planejada |
@@ -133,5 +133,36 @@ para arredondamento binário; permanências só completam com duração calculad
 | CSV e CLI | Códigos 0/1/2/130 coerentes; logs observados/eventos/truth separados e JSON com parâmetros |
 
 Os testes verificam continuidade discreta; não observam movimentos entre amostras.
-Falhas reais de enlace, confirmação PX4 e segurança física aguardam integração.
+Falhas reais de enlace e segurança física aguardam validação específica;
+confirmações PX4 estão cobertas pelo diagnóstico e smoke PX4-01 abaixo.
 A janela da SIM-01C permanece sem validação manual e não foi alterada.
+
+## PX4-01 — três níveis de evidência
+
+1. **Unitários no host:** 116 testes anteriores preservados; 36 novos direcionados
+   a eixos/origem, validade/tempo, resets, tópicos versionados, hash de formatos,
+   ACK/destino/rejeição/timeout, prestream contínuo, confirmação Offboard/armamento,
+   NaN, watchdogs, AUTO_LAND, contato/pré-contato, aborto, fechamento e isolamento
+   ROS. Um teste executa a FSM Q1 através do adaptador com mensagens injetadas;
+   é integração lógica e não simulação física de voo.
+2. **Comunicação real no container:** diagnóstico passivo consulta oito hashes
+   firmware/px4_msgs, endpoints/QoS e observa mensagens; não arma. Os 36 testes
+   direcionados também executam com Python/ROS Jazzy do container.
+3. **Voo SITL efetivo:** primeiro smoke registrado em `logs/px4_smoke.csv*`, alvo
+   1 m, subida suave, 3 s contínuos nas tolerâncias existentes, pouso e desarme.
+   ACKs 176/400/21 aceitos; telemetria inclui nav_state 14 e 18. Os ajustes finais
+   de timestamps/watchdog/logs foram testados sem repetir voo, por opção do usuário.
+   Percurso quadrado completo, falhas em voo e voo físico não foram executados.
+
+```bash
+.venv/bin/python -m unittest discover -s tests/unit -v
+docker compose exec -T simulator /usr/local/bin/ros2-entrypoint.sh bash -c 'export PYTHONPATH=/workspace/src:$PYTHONPATH; python3 -m unittest discover -s /workspace/tests/unit -p test_px4.py -v'
+docker compose exec -T simulator /usr/local/bin/ros2-entrypoint.sh python3 /workspace/scripts/px4_cli.py diagnose --backend px4 --output /workspace/logs/px4_diagnose_final.json
+```
+
+Critério de voo: registrar chegada com erro XY <=0,10 m, Z <=0,08 m e rapidez
+3D <=0,10 m/s; 3 s de amostras novas válidas sem lacuna >0,25 s; pouso real pelo
+detector e estado desarmado. A vz anterior à borda do detector é registrada com
+sua limitação de latência, sem certificar impacto físico. O teste curto não
+satisfaz nem modifica os requisitos oficiais Q1. PASS do marco exige o voo
+observado; testes unitários isolados não o substituem.

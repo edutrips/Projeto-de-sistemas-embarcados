@@ -61,13 +61,15 @@ Código de saída 0 indica diagnóstico executado, configuração válida ou pla
 calculado/exportado; código 2 indica argumento, arquivo, configuração, plano
 ou dependência inválidos. O diagnóstico
 é informativo e também funciona sem PyYAML, indicando a distribuição ausente.
-Nenhum comando arma aeronaves, inicia voo ou emite comandos a hardware.
+Esses comandos locais não armam aeronaves; os comandos PX4 SITL com opt-in
+explícito estão na seção PX4-01 abaixo.
 
 `plan` gera referências nominais analíticas em memória/CSV; não executa voo.
 `simulate` executa um modelo cinemático simplificado e acelerado; `visualize`
 mostra e reproduz sem mudar os resultados. `mission` executa a FSM Q1 e verifica
 permanências observadas no backend cinemático incremental. `monitor`, `replay`
-e `run` continuam comandos futuros; adaptadores reais continuam pendentes.
+e `run` continuam comandos futuros; hardware físico continua pendente.
+`mission --backend px4` e `px4-smoke` estão disponíveis exclusivamente no SITL.
 
 ## Configuração da Questão 1
 
@@ -249,8 +251,8 @@ Tempos lógicos, computação e voo físico são conceitos distintos.
 
 Os comandos `plan`, `simulate` e `visualize` mantêm os contratos SIM-01A/B/C.
 Não há visualização nova de missão nesta etapa; examine CSV/eventos/resumo. O
-contrato do próximo adaptador PX4 está em `ARCHITECTURE.md`. A CLI não oferece
-backend PX4, ROS ou físico nesta versão.
+contrato do adaptador PX4 está em `ARCHITECTURE.md`; comandos SITL estão na
+seção PX4-01 abaixo.
 
 ## Testes seletivos e inspeção
 
@@ -271,4 +273,141 @@ git status --short
 Os testes da CLI exercitam o entrypoint instalado; instale o pacote antes de
 executá-los. Os 60 s no relógio manual são tempo de teste avançado explicitamente,
 não evidência de permanência física. A infraestrutura Docker continua descrita
-no README original e não é necessária para nenhum procedimento deste manual.
+no README e é necessária somente para os procedimentos PX4-01 abaixo.
+
+## PX4-01 — diagnóstico e voo exclusivo SITL
+
+Execute na raiz do repositório, no host. O interpretador e ROS 2 vêm do container;
+`scripts/px4_cli.py` acrescenta `src` ao caminho sem instalar pacotes. Não use a
+`.venv` do host dentro do container. O diagnóstico é passivo: consulta formatos
+DDS e lê telemetria, sem publicar heartbeat, referências ou comandos de voo.
+
+```bash
+docker compose up -d simulator
+docker compose ps
+docker compose exec -T simulator /usr/local/bin/ros2-entrypoint.sh bash -c 'ros2 topic list -t'
+docker compose exec -T simulator /usr/local/bin/ros2-entrypoint.sh python3 /workspace/scripts/px4_cli.py diagnose --backend px4 --output /workspace/logs/px4_diagnose.json
+```
+
+Aguarde a inicialização e `timesync converged: true`; uma tentativa precoce pode
+recusar o diagnóstico. Abra o QGroundControl instalado no host e confirme conexão
+ao X500 Docker. Nesta configuração, ausência de GCS bloqueia preflight. O diagnóstico
+pode retornar 0 por comunicação válida e ainda informar motivos que impedem voo;
+consulte `current_readiness_reasons`. Nenhum parâmetro é alterado pelo adaptador.
+
+Em outro terminal, a GUI existente acompanha o mesmo veículo:
+
+```bash
+./scripts/gazebo-gui.sh
+```
+
+Depois de verificar pousado, desarmado, posição/velocidade válidas e preflight
+aprovado, execute o teste independente do percurso acadêmico:
+
+```bash
+docker compose exec -T simulator /usr/local/bin/ros2-entrypoint.sh python3 /workspace/scripts/px4_cli.py px4-smoke --allow-sitl-flight --altitude 1.0 --output /workspace/logs/px4_smoke.csv
+```
+
+O adaptador confirma Docker/PX4_SITL, X500 (`SYS_AUTOSTART=4001`, `SIM_GZ_EN=1`),
+executável local, agente XRCE em loopback sincronizado e um único participante
+DDS. Recusa dispositivos seriais expostos, tópicos/formatos incompatíveis e
+outro publicador de controle. `--allow-sitl-flight` é obrigatório; hardware real
+não é suportado. Não execute outra instância PX4 ou outro cliente Offboard.
+
+O teste usa quintico de subida de 12 s até 1 m, confirmação observada de chegada,
+3 s contínuos pelo monitor existente, descida de 30 s e transferência a AUTO_LAND
+abaixo de 0,15 m observado e referência <=0,10 m. Aguarda pouso detectado e
+desarmamento automático. Altura configurável entre 0,3 e 2 m; tolerâncias de
+posição/rapidez permanecem as do perfil de desenvolvimento. Este teste não
+substitui a missão Q1 de 1,80 m nem suas quatro permanências de 60 s.
+
+Para interromper, use Ctrl+C no terminal da aplicação. SIGINT/SIGTERM solicitam
+pouso supervisionado, com espera limitada a 60 s. Perda de comunicação encerra
+streaming e reporta ação não confirmada, deixando atuar os failsafes PX4. Não
+use `docker compose down` como procedimento de pouso. Depois de pousado e
+desarmado, pode encerrar o ambiente com `docker compose stop simulator`.
+
+Comando de percurso de desenvolvimento; executado posteriormente em PX4-02A
+com o nome de evidência indicado na seção correspondente:
+
+```bash
+docker compose exec -T simulator /usr/local/bin/ros2-entrypoint.sh python3 /workspace/scripts/px4_cli.py mission --backend px4 --allow-sitl-flight --config /workspace/configs/square_dev.yaml --mission-config /workspace/configs/mission.yaml --output /workspace/logs/px4_mission_dev.csv
+```
+
+`--sim-config` é exclusivo do backend cinemático e desnecessário no PX4. O perfil
+oficial continua em `configs/square.yaml`, sem redução das permanências; sua
+execução exige validação posterior. A missão PX4 reutiliza `MissionController`.
+O smoke reutiliza o mesmo adaptador, `TrajectorySegment`, `TelemetryGuard` e
+`ContinuousHover`, sem outro controlador Offboard.
+
+Em `logs/` no host: CSV observado; `.events.csv` da FSM (vazio no smoke, cujos
+eventos estão no JSON PX4); `.summary.json`; `.px4.json` com firmware, interfaces,
+QoS, origem, frequências, ACKs e estado final; `.telemetry.jsonl` com timestamps
+DDS originais, estimativa boot, recebimento, validade, navegação e armamento.
+`.truth.csv` contém somente cabeçalho: ground truth Gazebo não é adquirido.
+Dados ausentes permanecem vazios/null. Os logs do primeiro voo foram preservados;
+use outro nome de saída para evitar sobrescrita. Códigos: 0 concluído e desarmado,
+1 falha/inconclusivo, 2 entrada/dependência/ambiente indisponível, 130 cancelamento
+com ação confirmada. Limitações geométricas/temporais estão em `ARCHITECTURE.md`.
+
+## PX4-02A — execução validada da versão final
+
+Logs desta etapa usam o diretório novo `logs/px4_02a_run01/`, preservando
+`logs/px4_smoke.csv*` da PX4-01. Comandos efetivamente executados no host:
+
+```bash
+docker compose ps
+docker compose exec -T simulator /usr/local/bin/ros2-entrypoint.sh python3 /workspace/scripts/px4_cli.py diagnose --backend px4 --output /workspace/logs/px4_02a_run01/diagnose.json
+docker compose exec -T simulator /usr/local/bin/ros2-entrypoint.sh python3 /workspace/scripts/px4_cli.py px4-smoke --allow-sitl-flight --altitude 1.0 --output /workspace/logs/px4_02a_run01/smoke.csv
+```
+
+O primeiro smoke passou, mas a tentativa seguinte (`square.csv`) foi recusada
+antes de armar: após desarmamento automático, o PX4 havia restaurado a seleção
+Offboard, cujo heartbeat já estava encerrado. A preparação foi corrigida para
+solicitar AUTO_LOITER **somente pousado/desarmado**, com telemetria válida e GCS
+conectado. Aguarda ACK, modo confirmado e todas as verificações de preflight
+aprovadas antes de capturar a origem, iniciar prestream e pedir armamento.
+Nenhum parâmetro/verificação/failsafe é alterado. A correlação dos ACKs também
+passou a usar timestamp original crescente, recebimento após o pedido, destino,
+comando e atualidade <=0,25 s; isso evita descartar ACK válido por pequeno offset
+de sincronização. Esses limites de comunicação não alteram tolerâncias de voo.
+
+A regressão terminou com 155 testes aprovados. Smoke e quadrado foram
+executados novamente, preservando todos os arquivos anteriores:
+
+```bash
+docker compose exec -T simulator /usr/local/bin/ros2-entrypoint.sh python3 /workspace/scripts/px4_cli.py px4-smoke --allow-sitl-flight --altitude 1.0 --output /workspace/logs/px4_02a_run01/smoke_fixed.csv
+docker compose exec -T simulator /usr/local/bin/ros2-entrypoint.sh python3 /workspace/scripts/px4_cli.py mission --backend px4 --allow-sitl-flight --config /workspace/configs/square_dev.yaml --mission-config /workspace/configs/mission.yaml --output /workspace/logs/px4_02a_run01/square_attempt02.csv
+.venv/bin/python -m unittest discover -s tests/unit -v
+```
+
+Os nomes acima são os históricos desta execução; ao reproduzir, escolha um novo
+diretório para não sobrescrever evidências. O perfil oficial não foi executado.
+`smoke_fixed.csv*` identifica a versão corrigida; `square_attempt02.csv*` contém
+telemetria, referências, transições e resumo da missão. `analysis.json` confere
+independentemente os intervalos creditados de hover, posição, velocidade,
+atualidade e lacunas. `previous_evidence.sha256.json` verifica preservação dos
+logs PX4-01; `worktree_before.patch` preserva as alterações anteriores à etapa.
+Os gráficos reutilizam o leitor CSV e a figura da SIM-01C. Neles, observação
+significa posição estimada PX4; nenhum dado de ground truth é fabricado.
+
+A execução do quadrado terminou COMPLETED em 108,702055 s incluindo desarme;
+quatro hovers >=5 s, retorno, pouso e desarme confirmados. Máximos em HOVER:
+XY 0,060281509 m, Z 0,031152058 m e rapidez 0,052170111 m/s. Nenhum reset ou
+amostra inválida; intervalos foram rechecados independentemente no CSV/eventos.
+Regressão: 155/155 no host e 39/39 testes direcionados no container ROS.
+
+Análise e gráficos efetivamente gerados no host (Matplotlib já disponível):
+
+```bash
+MPLCONFIGDIR=/tmp/p2-px4-02a-mpl .venv/bin/python logs/px4_02a_run01/analyze.py
+docker compose exec -T simulator /usr/local/bin/ros2-entrypoint.sh bash -c 'export PYTHONPATH=/workspace/src:$PYTHONPATH; python3 -m unittest discover -s /workspace/tests/unit -p test_px4.py -v'
+```
+
+`square_overview.png` reúne XY, trajetória 3D, posição, velocidade observada e
+erros relativos à referência publicada. `square_hover_evidence.png` mostra
+rapidez, as quatro permanências e seus eventos de conclusão; o evento preserva
+o último valor do intervalo no instante em que o CSV já muda de fase. Nenhuma
+pausa foi provocada em voo: testes de fonte repetida e lacunas verificam que
+essas condições o monitor não credita permanência. O perfil oficial de 60 s
+por vértice continua pendente. Próximo gate PX4-02B não iniciado.

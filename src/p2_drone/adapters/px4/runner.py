@@ -42,6 +42,10 @@ def observe(backend, seconds):
 
 def report(backend, transport, environment):
     positions = [m for m in backend.raw if m['topic'] == 'position']
+    # Ignore the discovery backlog when measuring the steady observation window.
+    if positions:
+        beginning = positions[0]['received_monotonic_s'] + .5
+        positions = [m for m in positions if m['received_monotonic_s'] >= beginning]
     stamps = [p['received_monotonic_s'] for p in positions]
     gaps = [b-a for a, b in zip(stamps, stamps[1:])]
     heartbeat = backend.heartbeat_times
@@ -55,7 +59,9 @@ def report(backend, transport, environment):
         heartbeat_frequency_hz=(len(heartbeat)-1)/(heartbeat[-1]-heartbeat[0]) if len(heartbeat)>1 else None,
         maximum_heartbeat_gap_s=max((b-a for a,b in zip(heartbeat,heartbeat[1:])), default=None),
         origin=asdict(backend.origin) if backend.origin else None,
-        initial_readiness_reasons=backend.initial_reasons(),
+        initial_readiness_reasons=backend.initial_readiness_reasons,
+        current_readiness_reasons=backend.initial_reasons(),
+        auto_land_mode_confirmed=backend.auto_land_confirmed,
         final_disarmed=status.arming_state == 1 if status and backend.fresh('status', 1.5) else None,
         final_landed=land.landed if land and backend.fresh('land', 1.5) else None,
         final_nav_state=status.nav_state if status else None,
@@ -97,6 +103,7 @@ def run_square(backend, profile, config, cancelled, cancel_after=None):
     controller = MissionController(profile, config, backend, backend.clock)
     records = []
     start = time.monotonic()
+    cpu_started = time.process_time()
     with backend.lock:
         controller.start()
     due = start
@@ -120,7 +127,7 @@ def run_square(backend, profile, config, cancelled, cancel_after=None):
             time.sleep(.1)
     monitors = controller.hover_monitors
     return MissionRun(profile.profile, profile.profile_type, controller.phase.value,
-        time.monotonic()-start, time.monotonic()-start, tuple(controller.visited),
+        time.monotonic()-start, time.process_time()-cpu_started, tuple(controller.visited),
         tuple(controller.hovers.items()), sum(h.resets for h in monitors),
         max((h.maximum_horizontal_error_m for h in monitors if h.maximum_horizontal_error_m is not None), default=None),
         max((h.maximum_vertical_error_m for h in monitors if h.maximum_vertical_error_m is not None), default=None),
@@ -136,6 +143,7 @@ def run_smoke(backend, altitude, verification, cancelled):
     guard = TelemetryGuard(.25, verification.maximum_sample_gap_s)
     phase = 'TAKEOFF'
     started = entered = time.monotonic()
+    cpu_started = time.process_time()
     records = []
     result = 'FAILED'
     faults = []
@@ -197,8 +205,8 @@ def run_smoke(backend, altitude, verification, cancelled):
         confirmed = supervise_stop(backend, faults[-1])
         if cancelled[0] and confirmed:
             result = 'ABORTED'
-    return MissionRun('PX4-smoke-1m', 'smoke_not_academic', result,
-        time.monotonic()-started, time.monotonic()-started, (), (('SMOKE', hover.duration_s),),
+    return MissionRun(f'PX4-smoke-{altitude:g}m', 'smoke_not_academic', result,
+        time.monotonic()-started, time.process_time()-cpu_started, (), (('SMOKE', hover.duration_s),),
         hover.resets, hover.maximum_horizontal_error_m, hover.maximum_vertical_error_m,
         False, landed, backend.precontact_velocity, tuple(faults), tuple(records), (), (), None,
         {'target_altitude_m': altitude, 'hover_required_s': 3, 'verification': asdict(verification)})
@@ -254,7 +262,11 @@ def run_cli(args):
     finally:
         for sig, previous in previous_handlers.items():
             signal.signal(sig, previous)
-        evidence = report(backend, transport, environment)
+        with backend.lock:
+            evidence = report(backend, transport, environment)
+            raw_records = tuple(backend.raw)
+            backend.disconnect()
+        transport.close()
         if not is_flight and error:
             evidence["execution_error"] = error
             write_json(output, evidence)
@@ -272,10 +284,8 @@ def run_cli(args):
             raw_path = Path(str(output)+'.telemetry.jsonl')
             raw_path.parent.mkdir(parents=True, exist_ok=True)
             with raw_path.open('w') as stream:
-                for row in backend.raw:
+                for row in raw_records:
                     stream.write(json.dumps(clean_json(row), allow_nan=False)+'\n')
-        backend.disconnect()
-        transport.close()
     print(json.dumps(clean_json(evidence), ensure_ascii=False, indent=2))
     if error:
         print(f'Execução bloqueada/falhou: {error}')

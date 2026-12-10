@@ -41,6 +41,8 @@ class PX4Backend:
         self.contact_time = self.precontact_velocity = None
         self.last_contact = None
         self.heartbeat_times = []
+        self.initial_readiness_reasons = None
+        self.auto_land_confirmed = False
         self.connected = False
         self.transport.receiver = self.receive
 
@@ -94,10 +96,18 @@ class PX4Backend:
                            target_system=message.target_system, target_component=message.target_component)
                 if (self.pending and message.command == self.pending['command']
                         and message.target_system == 245 and message.target_component == 191
-                        and stamp.seconds >= self.pending['sent'] - .02):
+                        and message.timestamp > self.pending['ack_watermark_us']
+                        and now.seconds >= self.pending['sent']
+                        and now.seconds - self.pending['sent'] <= 5
+                        and self.fresh('ack', .25)):
                     self.pending['result'] = message.result
                     if message.result not in (0, 5):
                         self.failure = f'command_rejected:{message.command}:{message.result}'
+            if (self.stage == 'AUTO_LAND' and self.acknowledged()
+                    and self.messages.get('status') is not None
+                    and self.messages['status'].nav_state == 18 and not self.auto_land_confirmed):
+                self.auto_land_confirmed = True
+                self.event('auto_land_mode_confirmed')
 
     def fresh(self, key, maximum_age):
         now = self.clock.now().seconds
@@ -109,6 +119,11 @@ class PX4Backend:
         if not self.fresh('position', .25):
             return False
         m = self.messages['position']
+        try:
+            for field in ('x', 'y', 'z', 'vx', 'vy', 'vz'):
+                finite_number(getattr(m, field), field)
+        except ValueError:
+            return False
         return all((m.xy_valid, m.z_valid, m.v_xy_valid, m.v_z_valid))
 
     def link_valid(self):
@@ -170,6 +185,7 @@ class PX4Backend:
 
     def capture_origin(self):
         reasons = self.initial_reasons()
+        self.initial_readiness_reasons = list(reasons)
         if reasons:
             raise RuntimeError('; '.join(reasons))
         m = self.messages['position']
@@ -192,6 +208,23 @@ class PX4Backend:
     def prepare(self):
         if not self.authorized or not self.sitl_evidence:
             raise RuntimeError('voo exige --allow-sitl-flight e ambiente SITL verificado')
+        # After auto-disarm PX4 can restore the previous Offboard selection.
+        # Select its ordinary idle loiter mode on the ground before rechecking
+        # preflight; never bypass the checks or send an arming command here.
+        if self.link_valid():
+            s, land, m = (self.messages[k] for k in ('status', 'land', 'position'))
+            if (s.nav_state == 14 and s.arming_state == 1 and land.landed
+                    and land.ground_contact and not s.failsafe
+                    and not getattr(s, 'gcs_connection_lost', True)
+                    and hypot(m.vx, m.vy, m.vz) <= .1 and self.fresh('sync', 2)):
+                self.stage = 'IDLE_MODE_PENDING'
+                self.stage_started = self.clock.now().seconds
+                self.command(176, param1=1.0, param2=4.0, param3=3.0)
+                self.event('idle_loiter_requested')
+                return
+        self._begin_prestream()
+
+    def _begin_prestream(self):
         self.capture_origin()
         self.reference = self.hold(Position3D(0, 0, 0))
         self.reference_received = self.clock.now().seconds
@@ -204,7 +237,9 @@ class PX4Backend:
             raise RuntimeError('comando de voo não autorizado')
         status = self.messages['status']
         now = self.clock.now().seconds
-        self.pending = dict(command=command, sent=now, result=None)
+        previous_ack = self.messages.get('ack')
+        self.pending = dict(command=command, sent=now, result=None,
+                            ack_watermark_us=previous_ack.timestamp if previous_ack else 0)
         self.transport.publish('command', timestamp=int(self.wall_time() * 1e6),
             command=command, target_system=status.system_id, target_component=status.component_id,
             source_system=245, source_component=191, from_external=True, **params)
@@ -291,6 +326,14 @@ class PX4Backend:
             # Try LAND only with fresh status/position; otherwise cease heartbeat.
             if not self.aborting:
                 self.request_safe_interrupt(self.failure)
+            return
+        if self.stage == 'IDLE_MODE_PENDING':
+            status = self.messages['status']
+            if self.acknowledged() and status.nav_state == 4 and status.pre_flight_checks_pass:
+                self.event('idle_loiter_confirmed')
+                self._begin_prestream()
+            elif now - self.stage_started > 10:
+                self.failure = 'idle_mode_preflight_timeout'
             return
         if self.stage == 'AUTO_LAND':
             return

@@ -19,6 +19,7 @@ no backend cinemático local; integração com aeronave continua pendente.
 | `simulation.runner` | Relógio manual, amostragem, observações e métricas | Implementado em SIM-01B; não executa missão supervisionada |
 | `visualization.playback` | Leitura de CSV imutável, timestamps e relógio de apresentação | Implementado em SIM-01C; sem imports gráficos |
 | `visualization.plotting` | Figura 3D/XY, diagnósticos, janela e exportação estática | Implementado em SIM-01C; Matplotlib opcional |
+| `adapters.px4` | Transporte ROS, coordenadas NED, telemetria, Offboard e agendamento SITL | Implementado em PX4-01; ROS importado sob demanda |
 | `adapters.mock` | Conexão em memória, telemetria indisponível e erros explícitos | Implementado |
 | `cli` | Inspeção, validação, planejamento, simulação e visualização | Implementado; gráfico importado sob demanda |
 | `mission` | FSM Q1, qualidade temporal, permanência, falhas, logs e agendador cinemático | Implementado em MISSION-01 |
@@ -55,9 +56,9 @@ flowchart TD
     VIS --> CSV[CSV SIM-01A / SIM-01B]
     TRAJ --> CFG
     TRAJ --> TYPES[Tipos fundamentais]
-    PX4[Adaptador PX4 futuro] -.-> PORT
+    PX4[Adaptador PX4 SITL] --> PORT
     DJI[Adaptador DJI futuro] -.-> PORT
-    PX4 -.-> INFRA[Infraestrutura existente PX4 / Gazebo / ROS 2]
+    PX4 --> INFRA[Infraestrutura existente PX4 / Gazebo / ROS 2]
     DJI -.-> ANDROID[Ponte Android futura]
 ```
 
@@ -253,11 +254,11 @@ solicita a ação do backend uma única vez e aguarda confirmação por até 60 
 sem implicar conclusão ou pouso da missão. Falha de backend também tem espera
 limitada de confirmação. Fases terminais não emitem referências novas.
 
-## Contrato para PX4-01A
+## Contrato da missão para PX4
 
-O adaptador futuro implementará `mission.interfaces.MissionBackend`, extensão
-mínima de `core.interfaces.DroneBackend`. A FSM será reutilizada sem importar
-ROS; o adaptador e seu agendador deverão prover:
+O adaptador PX4-01 implementa `mission.interfaces.MissionBackend`, extensão
+mínima de `core.interfaces.DroneBackend`. A FSM é reutilizada sem importar
+ROS; o adaptador e seu agendador provêm:
 
 | Interface | Contrato exigido |
 |---|---|
@@ -274,11 +275,116 @@ ROS; o adaptador e seu agendador deverão prover:
 | `mission_status()` | `BackendStatus` com timestamp fresco, `local_z_up`, `ground_plane_z0`, pousado/contato, instante do contato, vz pré-contato e confirmação da ação segura; None quando indisponível; origem da evidência identificada |
 
 O agendador deve chamar `tick()` a pelo menos 10 Hz no padrão, manter streaming
-com a cadência realmente exigida pelo PX4 e converter ENU/NED no adaptador. O
+com a cadência realmente exigida pelo PX4 e converter o referencial local/NED no adaptador. O
 controle de referências, ACKs assíncronos e status devem ser atualizados sem
 bloquear a FSM. Erros de comandos, telemetria >0,25 s, regressão de tempo,
 timeouts e interrupção do operador devem seguir os testes deste marco. Não
 expor `diagnostic_state()` à FSM: esse método existe só na avaliação cinemática.
 Sem evidência confiável de contato/vz pré-contato, a versão atual não pode
 concluir pouso; resolver aquisição/correlação no PX4 antes de declarar resultado.
-Não há adaptador PX4 ou backend físico implementado nesta etapa.
+O adaptador concreto SITL e suas limitações estão descritos abaixo; hardware
+físico permanece fora do escopo.
+
+## PX4-01 — adaptador concreto e execução SITL
+
+`adapters/px4/coordinates.py` transforma coordenadas; `backend.py` implementa
+`MissionBackend`, observações, ciclo Offboard e ACKs; `transport.py` concentra
+imports ROS, descoberta, QoS, verificação de formatos e executor; `runner.py`
+agendador real, smoke e exportação. `scripts/px4_cli.py` executa com o Python do
+container. A FSM Q1, as tolerâncias e o quintico não foram duplicados. O smoke
+possui apenas sua sequência curta e usa o mesmo adaptador/controlador PX4 de
+posição, gerador e monitor de permanência. A missão quadrada usa a FSM original.
+
+Interfaces verificadas no firmware `1.18.0 main`, hash
+`61907962c9220437ec01a98fa26bfbf5cbb254b5`, ROS Jazzy:
+
+| Tópico | Tipo `px4_msgs/msg/` | Versão | QoS do endpoint PX4 |
+|---|---|---:|---|
+| `/fmu/out/vehicle_local_position_v1` | VehicleLocalPosition | 1 | BEST_EFFORT, TRANSIENT_LOCAL |
+| `/fmu/out/vehicle_status_v4` | VehicleStatus | 4 | BEST_EFFORT, TRANSIENT_LOCAL |
+| `/fmu/out/vehicle_land_detected` | VehicleLandDetected | 0 | BEST_EFFORT, TRANSIENT_LOCAL |
+| `/fmu/out/vehicle_command_ack_v1` | VehicleCommandAck | 1 | BEST_EFFORT, TRANSIENT_LOCAL |
+| `/fmu/out/timesync_status` | TimesyncStatus | 0 | BEST_EFFORT, TRANSIENT_LOCAL |
+| `/fmu/in/offboard_control_mode` | OffboardControlMode | sem constante | BEST_EFFORT, VOLATILE |
+| `/fmu/in/trajectory_setpoint` | TrajectorySetpoint | 0 | BEST_EFFORT, VOLATILE |
+| `/fmu/in/vehicle_command` | VehicleCommand | sem constante | BEST_EFFORT, VOLATILE |
+
+A aplicação usa KEEP_LAST/20, BEST_EFFORT e VOLATILE, compatível com os endpoints
+observados. Descobre nomes pelo `MESSAGE_VERSION` disponível, recusa ambiguidade
+ou versões diferentes e exige um único participante DDS. Consulta ainda
+`/fmu/in/message_format_request` e `/fmu/out/message_format_response` (protocolo 1,
+sem sufixo), comparando FNV-1a dos campos das definições locais com o firmware.
+A consulta de formato usa o nome uORB sem sufixo; o transporte usa o tópico
+versionado efetivo. Diagnóstico não publica nas três entradas de controle.
+
+**Referencial:** X=North e Y=East; Z=Up. Antes de armar, com veículo pousado e
+desarmado e estimador válido, captura `(x0,y0,z0)` NED observado. Publica
+`(x0+x,y0+y,z0-z)` e inverte a transformação na leitura. Velocidades e acelerações
+invertem somente o sinal Z. Não há troca implícita ENU/NED. Contadores de reset
+XY/Z, velocidades, heading e `ref_timestamp` são congelados com a origem; mudança
+interrompe a missão e invalida a referência espacial.
+
+`VehicleLocalPosition` representa a posição estimada do corpo/IMU (`base_link`
+no X500), não os pés. O X500 possui pernas: no SDF, o corpo inicia a 0,24 m e os
+apoios inferiores estão em torno de -0,2195 m. O adaptador remove a coordenada
+vertical do corpo em repouso, definindo um **ponto virtual dos pés** abaixo dele
+por esse deslocamento constante. Assim, z=0 corresponde à pose pousada observada;
+z=1 indica elevação de 1 m relativamente à pose pousada. Não usa ground truth,
+nem identifica essa calibração como medição absoluta do piso ou altura absoluta
+do corpo. Inclinação, deriva do estimador e mudança de superfície limitam essa
+aproximação; geometria absoluta permanece para validação posterior.
+
+**Tempo:** não foi encontrado `/clock` ROS. `UXRCE_DDS_SYNCT=1` e cliente XRCE
+convergido convertem timestamps PX4 para época realtime do computador. A missão
+usa `host-monotonic`; um offset realtime-minus-monotonic fixo converte timestamps
+DDS para esse domínio. Para posição, usa `timestamp_sample`, preservando também
+`timestamp` original e recebimento em JSONL. `TimesyncStatus.estimated_offset`
+permite registrar uma estimativa de timestamp boot PX4, identificada como tal.
+Não compara boot diretamente com monotônico. Salto do relógio realtime >0,1 s,
+regresso de fonte, dados futuros/atrasados ou falta de atualização interrompem o
+controle. Não há avanço de `ManualClock` em SITL. A permanência usa timestamps
+de novas amostras; pausa/repetição não ganha crédito. Sem `/clock`, as durações
+são do host e não validam tempo simulado sob mudança de velocidade do Gazebo;
+manter execução em tempo real. Watchdogs continuam no host durante pausa.
+
+**Controle e supervisão:** executor ROS dedicado publica a 20 Hz, separado do
+`tick()` da missão a 10 Hz. Pré-publica referência de repouso e heartbeat por
+>=2,1 s contínuos; solicita modo Offboard (176, parâmetros 1/6), espera ACK aceito
+e `nav_state=14`, solicita armamento normal (400, param1=1, sem force arm) e
+espera ACK e `arming_state=2`. A FSM então inicia a subida quintica Offboard;
+não há comando automático TAKEOFF concorrente. Posição, velocidade e aceleração
+são usadas coerentemente; `jerk` e `yawspeed` não utilizados são NaN. O controle
+ativo é de posição, sem comandos de motores/atitude/thrust. Pré-publicação de
+posição ocorre somente em repouso; em voo as referências pertencem ao Offboard.
+
+Posição/velocidade exigem idade <=0,25 s. Estado de veículo e detector de pouso
+publicam mais lentamente (~2 e ~1 Hz) e têm TTL próprio de 1,5 s; o snapshot
+composto não inventa atualização desses flags. ACK é correlacionado por comando,
+timestamp e destino 245/191; rejeição e ausência por 5 s falham. Perda de Offboard,
+armamento, heartbeat (>0,25 s) ou referência (>0,5 s) interrompe movimento. Os
+prazos do adaptador são mais estritos que o timeout recuperável da FSM.
+
+A descida usa o quintico existente, transferindo ao PX4 AUTO_LAND (21) somente
+próximo ao solo; cessa referências/heartbeat e registra ACK e `nav_state=18`.
+`ground_contact` em borda de subida, após voo observado, fixa a amostra de vz
+válida mais recente **anterior à borda do detector**, com defasagem <=0,25 s.
+Contato detectado, `landed`, armamento e conformidade de vz são evidências
+separadas. A latência do detector significa que essa amostra não comprova o
+instante físico exato de impacto; nunca é substituída pela velocidade zerada no
+solo. Sem amostra, vz permanece None e a FSM Q1 não aprova pouso. O smoke exige
+pouso e desarmamento e registra vz para avaliação, sem certificar Q1.
+
+Cancelamento/falha com comunicação pede AUTO_LAND e supervisiona pouso/desarme
+por no máximo 60 s; sem comunicação encerra streaming e reporta ação não
+confirmada. Falha de transporte encerra referências e deixa atuar o PX4. O
+executor encerra com join limitado a 2 s; o transporte é encerrado antes de
+exportar logs, para que erro de disco não mantenha o nó ativo.
+
+Parâmetros inspecionados e preservados: `COM_OF_LOSS_T=1 s`, `COM_OBL_RC_ACT=0`
+(Position), `COM_DISARM_LAND=2 s`, `MPC_LAND_SPEED=0,7 m/s`. Perda total de enlace
+**não garante pouso**: a seleção final depende dos failsafes disponíveis do PX4.
+Não foi injetada perda de enlace em voo. Nenhuma verificação/failsafe foi
+reduzida ou desabilitada. Referências oficiais para as decisões de
+[Offboard](https://docs.px4.io/main/en/flight_modes/offboard),
+[sincronização ROS/PX4](https://docs.px4.io/main/en/ros/ros2_comm) e
+[parâmetros](https://docs.px4.io/v1.18/en/advanced_config/parameter_reference).

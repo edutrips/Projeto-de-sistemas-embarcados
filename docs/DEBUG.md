@@ -91,16 +91,16 @@ de centímetros ou referencial NED não faz parte do carregamento.
 | `landing_timeout_inconclusive` | Falta contato, GROUNDED, status atual, origem estabilizada ou vz pré-contato; z=0 e vz=0 isolados não confirmam |
 | `touchdown_vertical_speed_exceeded` | Consulte a velocidade antes do clamp em `.summary.json`; não use a velocidade zerada no solo |
 | `abort_confirmation_timeout` | Ação foi solicitada mas não confirmada; resultado FAILED e pouso não presumido |
-| `--backend px4` rejeitado | Adaptador não implementado nesta etapa; somente `mock` cinemático disponível |
+| `--backend px4` rejeitado | Usar ambiente ROS do container; voo exige `--allow-sitl-flight` e identificação SITL válida |
 
 Reproduza falhas essenciais com `test_mission.py`; para cancelamento real da
 CLI use `--cancel-after 14`. Campos observados e ground truth estão em arquivos
 separados; eventos registram comandos e resultados, não só transições. Cada
 intervalo concluído aparece uma vez como `hover_complete` no arquivo de eventos.
 
-## Investigação futura de telemetria e comunicação
+## Telemetria e comunicação
 
-Ainda não implementada. Ao introduzir um adaptador, registrar separadamente
+O adaptador PX4 registra separadamente
 timestamp da fonte, recepção no consumidor, domínio/época do relógio, qualidade
 por campo, referencial e motivo de invalidação. Calibrar transformação espacial
 e temporal antes de calcular atrasos, erros ou velocidade. Medir taxa efetiva,
@@ -110,6 +110,37 @@ uma amostra chegou. `VALID` não significa que uma amostra continua recente.
 Pedidos aceitos precisam de confirmação correlacionada. Perda de conexão,
 timeout, reinício de relógio e dados parciais devem ser injetados primeiro em
 testes sem voo. O monitor MISSION-01 já reinicia a contagem em violações, repetição e lacunas;
-os testes atuais são cinemáticos. Transporte e correlação de confirmações PX4
-ainda precisam ser implementados; logs de missão já estão disponíveis. Consultar o README para diagnóstico
-da infraestrutura existente, mantendo-a separada do diagnóstico do núcleo.
+os testes de falha permanecem sem voo. Transporte e correlação PX4 estão
+implementados; consultar a seção seguinte e o manual para diagnóstico real.
+
+## PX4-01 — diagnóstico objetivo
+
+Use os comandos completos de `MANUAL.md`. `diagnose --backend px4` verifica
+ambiente/formatos/telemetria sem armar. No host sem ROS, a indisponibilidade é
+esperada; execute pelo entrypoint ROS com o Python do container.
+
+| Resultado/motivo | Verificação e ação |
+|---|---|
+| `XRCE local/sincronizado não confirmado` | Aguardar inicialização; consultar `px4-uxrce_dds_client status` dentro do container; não iniciar outro agente |
+| `No connection to the GCS` / preflight não aprovado | Conectar QGroundControl ao X500 Docker; consultar `px4-commander check`; não desabilitar verificações |
+| Tópico incompatível/ambíguo | Conferir `ros2 topic list -t`, versões de `px4_msgs` e firmware; não remover sufixos por tentativa |
+| Hash de formato incompatível | Recusado antes do voo; definições e firmware precisam coincidir; a consulta usa nome uORB sem versão |
+| Mais de um endpoint/participante/publicador de controle | Encerrar o cliente concorrente identificado; conferir processos do host; não iniciar PX4 duplicado |
+| `estimator_reference_reset` / `source_clock_backwards` | Origem/época perdeu validade; execução interrompida; nova missão exige nova captura no solo |
+| `command_rejected` / `command_ack_timeout` | Consultar ACK no JSON PX4 e preflight no GCS; envio não confirma execução |
+| `communication_watchdog` | Posição >0,25 s, inválida ou flags lentos expirados; movimento cessa; ação de pouso pode ser não confirmada |
+| `offboard_or_arming_lost` / `heartbeat_watchdog` / `reference_watchdog` | Inspecionar navegação, armamento e lacunas registradas; com enlace, solicita LAND |
+| vz pré-contato null | Não houve amostra válida anterior à borda do detector; não usar velocidade após contato como substituta |
+| Arquivo de saída não gravável | Transporte encerra antes da exportação; corrigir caminho/permissões e preservar os logs existentes |
+
+Comandos passivos úteis, a partir do host:
+
+```bash
+docker compose exec -T simulator /usr/local/bin/ros2-entrypoint.sh bash -c '/opt/px4-gazebo/bin/px4-ver all; /opt/px4-gazebo/bin/px4-commander check; /opt/px4-gazebo/bin/px4-uxrce_dds_client status'
+docker compose exec -T simulator /usr/local/bin/ros2-entrypoint.sh bash -c 'ros2 topic info -v /fmu/out/vehicle_local_position_v1; ros2 interface show px4_msgs/msg/VehicleLocalPosition'
+docker compose logs --tail 80 simulator
+```
+
+O failsafe atual de perda Offboard é Position (`COM_OBL_RC_ACT=0`, prazo 1 s),
+sem garantia de pouso em perda total. Este marco não alterou esses parâmetros
+nem validou falhas em voo; ensaios de falha são automatizados sem veículo.

@@ -1,4 +1,3 @@
-import importlib
 import math
 from pathlib import Path
 import subprocess
@@ -7,7 +6,7 @@ from types import SimpleNamespace as NS
 import unittest
 from unittest.mock import patch
 from p2_drone.adapters.px4.backend import PX4Backend
-from p2_drone.adapters.px4.coordinates import LocalOrigin, reset_signature
+from p2_drone.adapters.px4.coordinates import LocalOrigin
 from p2_drone.adapters.px4.transport import message_hash, resolve_topic
 from p2_drone.core.clock import ManualClock
 from p2_drone.core.types import (CommandStatus, DataQuality, Position3D, Timestamp,
@@ -271,6 +270,95 @@ class PX4Test(unittest.TestCase):
         self.clock.advance(1.6)
         self.assertIsNone(self.b.mission_status().landed)
         self.assertEqual(self.b.read_telemetry().flight_state,FlightState.UNKNOWN)
+
+    def test_land_mode_requires_ack_and_navigation_confirmation(self):
+        self.active()
+        self.b.request_safe_interrupt('operator')
+        self.ack(21)
+        self.assertFalse(self.b.auto_land_confirmed)
+        self.status.nav_state=18
+        self.refresh(.05)
+        self.assertTrue(self.b.auto_land_confirmed)
+        self.assertIn('auto_land_mode_confirmed',[e['code'] for e in self.b.events])
+
+    def test_ack_with_sync_offset_is_accepted_but_old_ack_is_not(self):
+        self.b.prepare();self.b.command(176,param1=1.,param2=6.)
+        self.clock.advance(.02)
+        ack=NS(timestamp=int((self.clock.now().seconds+1000-.045)*1e6),
+            command=176,result=0,target_system=245,target_component=191)
+        self.b.receive('ack',ack)
+        self.assertTrue(self.b.acknowledged())
+        self.b.command(176,param1=1.,param2=6.)
+        self.b.receive('ack',ack)
+        self.assertFalse(self.b.acknowledged())
+        ack.timestamp-=500000
+        self.b.receive('ack',ack)
+        self.assertFalse(self.b.acknowledged())
+
+    def test_second_flight_restores_idle_mode_then_requires_full_preflight(self):
+        self.status.nav_state=14;self.status.pre_flight_checks_pass=False
+        self.status.gcs_connection_lost=False;self.refresh()
+        self.b.prepare()
+        self.assertEqual(self.b.stage,'IDLE_MODE_PENDING')
+        self.assertEqual(self.b.pending['command'],176)
+        self.assertFalse(any(k in ('reference','heartbeat') for k,_ in self.transport.sent))
+        self.ack(176);self.status.nav_state=4
+        self.refresh(.05);self.b.service()
+        self.assertEqual(self.b.stage,'IDLE_MODE_PENDING')
+        self.assertFalse(any(k=='command' and v['command']==400 for k,v in self.transport.sent))
+        self.status.pre_flight_checks_pass=True;self.refresh(.05);self.b.service()
+        self.assertEqual(self.b.stage,'PRESTREAM')
+        self.assertIsNotNone(self.b.origin)
+
+    def test_second_flight_mode_rejection_cannot_arm(self):
+        self.status.nav_state=14;self.status.pre_flight_checks_pass=False
+        self.status.gcs_connection_lost=False;self.refresh()
+        self.b.prepare();self.ack(176,2);self.refresh(.05);self.b.service()
+        self.assertIn('command_rejected',self.b.failure)
+        self.assertFalse(any(k=='command' and v['command']==400 for k,v in self.transport.sent))
+
+    def test_nonfinite_estimate_not_valid_for_commands(self):
+        self.pos.vz=float('nan');self.refresh(.05)
+        self.assertFalse(self.b.link_valid())
+        with self.assertRaises(RuntimeError):self.b.capture_origin()
+
+    def test_square_runner_reuses_fsm_through_px4_port_without_ros(self):
+        from p2_drone.adapters.px4.runner import run_square
+        from p2_drone.core.config import load_square_config
+        from p2_drone.mission.config import MissionConfig
+        self.active()
+        profile=load_square_config(Path(__file__).resolve().parents[2]/'configs/square_dev.yaml')
+        def advance(seconds):
+            remaining=seconds
+            while remaining>1e-8:
+                dt=min(.05,remaining)
+                r=self.b.reference
+                if self.b.stage=='AUTO_LAND':
+                    self.status.nav_state=18
+                    self.ack(21)
+                    self.pos.x,self.pos.y,self.pos.z=4.,-2.,.3
+                    self.pos.vx=self.pos.vy=self.pos.vz=0.
+                    self.land.landed=self.land.ground_contact=True
+                    self.status.arming_state=1
+                elif r is not None:
+                    p=self.b.origin.to_ned(r.position)
+                    v=self.b.origin.velocity(r.velocity)
+                    self.pos.x,self.pos.y,self.pos.z=p.x,p.y,p.z
+                    self.pos.vx,self.pos.vy,self.pos.vz=v.x,v.y,v.z
+                    if r.position.z>.02:
+                        self.land.landed=self.land.ground_contact=False
+                self.refresh(dt)
+                self.b.service()
+                remaining-=dt
+        with patch('p2_drone.adapters.px4.runner.time.monotonic',side_effect=lambda:self.clock.now().seconds), \
+                patch('p2_drone.adapters.px4.runner.time.sleep',side_effect=advance):
+            run=run_square(self.b,profile,MissionConfig(),[False])
+        self.assertEqual(run.result,'COMPLETED',run.failures)
+        self.assertEqual(run.visited,('A','B','C','D'))
+        self.assertEqual(len(run.hovers),4)
+        self.assertTrue(run.landing_confirmed)
+        self.assertEqual(run.truth_samples,())
+        self.assertTrue(self.b.auto_land_confirmed)
 
     def test_backend_protocol(self):
         self.assertIsInstance(self.b,MissionBackend)

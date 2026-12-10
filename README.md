@@ -2,9 +2,9 @@
 
 Ambiente de simulação em contêiner para o projeto da disciplina **PSI3442 — Projeto de Sistemas Embarcados**.
 
-O repositório reúne a infraestrutura utilizada para executar um drone **X500** em **PX4 SITL**, com **Gazebo Harmonic** como simulador físico e **ROS 2** para a futura implementação do controle autônomo. A interface gráfica é opcional; o simulador pode operar sem janela (*headless*).
+O repositório reúne a infraestrutura utilizada para executar um drone **X500** em **PX4 SITL**, com **Gazebo Harmonic** como simulador físico e **ROS 2** para o controle autônomo Offboard. A interface gráfica é opcional; o simulador pode operar sem janela (*headless*).
 
-> **Estado em 26/11/2026:** infraestrutura de simulação validada; comunicação ROS 2 ↔ PX4 validada; decolagem e pouso manuais testados via QGroundControl; GUI do Gazebo validada em Docker com NVIDIA. **A missão autônoma da P2 ainda não foi implementada.**
+> **Estado em 10/12/2026:** FSM Q1 validada no simulador cinemático; adaptador ROS 2/PX4 Offboard implementado e smoke autônomo de 1 m executado no Gazebo, com 3 s de permanência, pouso e desarmamento confirmados. Percurso quadrado completo no Gazebo e voo físico permanecem pendentes.
 
 ## 1. Arquitetura
 
@@ -166,7 +166,7 @@ docker compose exec simulator /usr/local/bin/ros2-entrypoint.sh \
   px4_msgs/msg/VehicleLocalPosition --once --qos-reliability best_effort'
 ```
 
-**Observação:** a imagem validada usa tópicos com sufixos de versão, como `/fmu/out/vehicle_local_position_v1` e `/fmu/out/vehicle_status_v5`. Alguns tutoriais antigos utilizam nomes sem esses sufixos.
+**Observação:** a imagem validada usa tópicos com sufixos de versão, como `/fmu/out/vehicle_local_position_v1` e `/fmu/out/vehicle_status_v4`. Alguns tutoriais antigos utilizam nomes sem esses sufixos.
 
 O `ROS_DOMAIN_ID` está definido como `0` no Compose e deve ser mantido coerente com o ambiente PX4.
 
@@ -216,7 +216,7 @@ Os arquivos do projeto não são removidos por esse comando.
 
 **Ainda não implementado:**
 
-- Controle autônomo via ROS 2 / PX4 Offboard.
+- Percurso quadrado completo via ROS 2 / PX4 Offboard; o smoke autônomo já foi executado.
 - Missão supervisionada da Questão 1 em Gazebo ou equipamento real: decolagem até **1,80 m**, quadrado de **1,50 m** de lado, permanência física contínua de **60 s em cada vértice**, retorno e pouso. Há um simulador cinemático Python offline, mas ele não verifica permanência nem pouso físico.
 - Testes quantitativos, registro de evidências e desenvolvimento da Questão 2.
 - Integração com drone físico. **DJI Mini 4 Pro não executa PX4**; a interface para o teste real precisará ser definida separadamente.
@@ -243,8 +243,8 @@ Os arquivos do projeto não são removidos por esse comando.
 O pacote `p2-drone` acrescenta contratos independentes de hardware, configuração
 validada da Questão 1, relógios injetáveis, backend de teste inerte e CLI.
 Inclui trajetória matemática, simulador cinemático, visualização e FSM da missão
-Q1 em malha fechada. A validação atual é exclusivamente cinemática; integração
-PX4 e demonstração física continuam pendentes.
+Q1 em malha fechada. O adaptador PX4-01 acrescenta execução SITL e smoke de voo;
+percurso completo no Gazebo e demonstração física continuam pendentes.
 As instruções Docker acima permanecem aplicáveis à infraestrutura PX4 existente.
 
 Instalação e execução na raiz do repositório, sem iniciar Docker ou ROS 2:
@@ -345,4 +345,24 @@ planejamento não aprovam transições e a duração não é forçada a 110/330 
 Continuidade é evidência discreta a 10 Hz, com lacuna máxima de 0,25 s. Os
 limites continuam propostas de engenharia sem aprovação docente; esse resultado
 não aprova Q1 no Gazebo nem no equipamento real. Ver manual e arquitetura para
-reprodução e contrato do próximo adaptador PX4-01A.
+reprodução e contrato do adaptador PX4.
+
+## 15. PX4-01 — execução autônoma no Gazebo
+
+O adaptador usa posição PX4, heartbeat Offboard a 20 Hz e monitoramento a 10 Hz.
+Imports ROS ficam isolados; comandos Python anteriores continuam independentes.
+No host, após iniciar o serviço e conectar o QGroundControl ao X500:
+
+```bash
+docker compose up -d simulator
+docker compose exec -T simulator /usr/local/bin/ros2-entrypoint.sh python3 /workspace/scripts/px4_cli.py diagnose --backend px4 --output /workspace/logs/px4_diagnose.json
+docker compose exec -T simulator /usr/local/bin/ros2-entrypoint.sh python3 /workspace/scripts/px4_cli.py px4-smoke --allow-sitl-flight --output /workspace/logs/px4_smoke.csv
+```
+
+O diagnóstico não emite comandos de voo. O smoke exige ambiente Docker/SITL X500
+verificado e autorização explícita; sobe a 1 m, confirma 3 s contínuos e aguarda
+pouso/desarmamento. Ctrl+C solicita pouso supervisionado. Acompanhe o mesmo
+servidor com `./scripts/gazebo-gui.sh`. Logs ficam em `logs/`. Comandos para
+reprodução, interrupção e execução futura da missão quadrada estão em
+[MANUAL.md](docs/MANUAL.md#px4-01--diagnóstico-e-voo-exclusivo-sitl). Resultados e
+limitações estão em [PROJECT_STATUS.md](docs/PROJECT_STATUS.md).
