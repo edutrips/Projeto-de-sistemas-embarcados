@@ -1,5 +1,6 @@
 schema_version: 1
 profile: P1-proposta-01
+profile_type: official
 reference_frame: local_z_up
 units:
   position: m

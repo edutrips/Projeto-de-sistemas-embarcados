@@ -73,6 +73,7 @@ class PlanningConfig:
 @dataclass(frozen=True)
 class SquareConfig:
     profile: str
+    profile_type: str
     altitude_m: float
     edge_length_m: float
     vertices: tuple[Position3D, ...]  # Ordem canônica A, B, C, D.
@@ -85,14 +86,20 @@ class SquareConfig:
 
     def __post_init__(self) -> None:
         nonempty(self.profile, "profile")
+        if self.profile_type not in ("official", "development"):
+            raise ValueError("profile_type: esperado official ou development")
         for name in ("altitude_m", "edge_length_m", "dwell_s"):
             finite_number(getattr(self, name), name, minimum=0)
         if not isclose(self.altitude_m, 1.8, rel_tol=0, abs_tol=1e-9):
             raise ValueError("Questão 1 exige altitude nominal de 1.80 m")
         if not isclose(self.edge_length_m, 1.5, rel_tol=0, abs_tol=1e-9):
             raise ValueError("Questão 1 exige arestas de 1.50 m")
-        if self.dwell_s < 60:
-            raise ValueError("Questão 1 exige pelo menos 60 s contínuos por vértice")
+        if self.profile_type == "official" and self.dwell_s < 60:
+            raise ValueError("perfil official exige pelo menos 60 s por vértice")
+        if self.profile_type == "development" and not isclose(
+            self.dwell_s, 5.0, rel_tol=0, abs_tol=1e-9
+        ):
+            raise ValueError("perfil development desta etapa exige exatamente 5 s por vértice")
         require_type(self.vertices, tuple, "vertices")
         if len(self.vertices) != 4:
             raise ValueError("vertices: esperados A, B, C e D")

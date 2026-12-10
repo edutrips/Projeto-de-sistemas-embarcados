@@ -52,6 +52,7 @@ venv isolado com `pip --no-index --find-links CAMINHO`. Os testes não usam rede
 | `p2-drone diagnose` | Versão Python, executável, ambiente, dependências e backend inerte |
 | `p2-drone validate-config --config ARQUIVO` | Validação de esquema, geometria, unidades e parâmetros |
 | `p2-drone plan --config ARQUIVO [--frequency HZ] [--output CSV]` | Gerar e resumir segmentos e exportar referências amostradas |
+| `p2-drone simulate --config PERFIL --sim-config SIM [--output CSV]` | Acompanhar referência no simulador cinemático offline |
 
 Código de saída 0 indica diagnóstico executado, configuração válida ou plano
 calculado/exportado; código 2 indica argumento, arquivo, configuração, plano
@@ -60,9 +61,9 @@ ou dependência inválidos. O diagnóstico
 Nenhum comando arma aeronaves, inicia voo ou emite comandos a hardware.
 
 `plan` gera referências nominais analíticas em memória/CSV; não executa voo.
-`simulate`, `monitor`, `replay` e `run` estão **planejados e não implementados**;
-invocá-los produz erro de argumento. A máquina de estados, monitor de permanência,
-simulador com dinâmica e adaptadores reais estão pendentes.
+`simulate` executa um modelo cinemático simplificado e acelerado. `monitor`,
+`replay` e `run` estão planejados e não implementados. A máquina de estados, o
+monitor de permanência e os adaptadores reais seguem pendentes.
 
 ## Configuração da Questão 1
 
@@ -97,6 +98,47 @@ Velocidade/aceleração em deslocamento não têm limites configurados nesta eta
 O máximo de 0,10 m/s do perfil continua sendo critério proposto para pairado,
 não limite de deslocamento. Permanência nominal no plano não significa
 permanência contínua verificada por uma máquina de estados ou telemetria.
+
+## Simulação cinemática SIM-01B
+
+Os comandos não iniciam Docker, ROS 2, Gazebo nem equipamento físico. O perfil
+curto serve ao desenvolvimento; o oficial conserva os quatro pairados nominais
+de 60 s. Ambos usam a mesma geometria, decolagem, deslocamentos e pouso:
+
+```bash
+.venv/bin/p2-drone simulate --config configs/square_dev.yaml --sim-config configs/simulation.yaml
+.venv/bin/p2-drone simulate --config configs/square.yaml --sim-config configs/simulation.yaml
+.venv/bin/p2-drone simulate --config configs/square_dev.yaml --sim-config configs/simulation.yaml --output /tmp/simulation_dev.csv
+```
+
+O resultado informa perfil, tempo lógico simulado, tempo computacional, número
+de amostras, métricas e seed. O CSV contém referência nominal, estado verdadeiro,
+posição observada, erro, aceleração aplicada e marcador de contato com o solo.
+Erros/RMSE são calculados no estado verdadeiro nos instantes registrados;
+RMSE = raiz da média dos quadrados dos erros euclidianos 3D. Máximos de rapidez e
+aceleração são calculados em cada passo interno, não apenas nas linhas CSV.
+Tempo computacional varia entre execuções; timestamps lógicos e trajetórias são
+reprodutíveis para os mesmos parâmetros/seed. O simulador não usa `sleep`.
+
+Edite `configs/simulation.yaml` para alterar passo (`time_step_s`), frequência
+de registro, ganho, limites, posição/velocidade iniciais ou perturbações. A
+perturbação externa é uma aceleração constante controlada; ruídos são desvios
+padrão Gaussianos independentes aplicados à telemetria simulada. Ative
+`perturbations.enabled` e ajuste `seed` para reproduzir uma sequência. Limites e
+valores deste YAML são exclusivos do simulador e não aprovados para voo.
+
+Os testes quantitativos verificam a integração por Euler/trapézio com tolerância
+absoluta de `1e-12` nas fórmulas unitárias, rapidez horizontal/vertical e
+aceleração até os limites configurados mais `1e-12`, solo `z >= 0`, timestamps
+estritamente crescentes e igualdade exata entre execuções com a mesma seed. O
+RMSE é verificado contra a fórmula aplicada às amostras. Nenhuma meta de erro de
+rastreamento é declarada como critério de aceitação de voo.
+
+Este modelo não representa aerodinâmica, atitude, motores ou dinâmica própria do
+DJI Mini 4 Pro. Contato com o plano `z=0` é apenas restrição matemática, sem
+evidência de pouso seguro. Simulação cinemática, plano matemático, Gazebo/PX4
+(X500) e voo real são níveis diferentes de evidência. A suíte completa é
+executada por `.venv/bin/python -m unittest discover -s tests/unit -v`.
 
 ## Testes seletivos e inspeção
 

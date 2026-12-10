@@ -1,8 +1,9 @@
 # Arquitetura Python — CORE-01
 
 Fundação implementada para os dois projetos da PSI3442. Inclui contratos,
-relógios, configuração da Questão 1, backend inerte, gerador matemático e CLI.
-Não há execução de missão, dinâmica de simulação ou controle de aeronave.
+relógios, configuração da Questão 1, backend inerte, gerador matemático,
+simulador cinemático offline e CLI. A execução da missão e o controle de
+aeronave continuam fora do escopo.
 
 ## Responsabilidades e dependências
 
@@ -13,8 +14,11 @@ Não há execução de missão, dinâmica de simulação ou controle de aeronave
 | `core.clock` | `Clock`, `MonotonicClock`, `ManualClock`, `MissionTimer` | Implementado |
 | `core.config` | Carregamento YAML seguro e validação estrita da Questão 1 e parâmetros de planejamento | Implementado |
 | `trajectory` | Segmentos e referências quinticas nominais com amostragem analítica | Implementado em SIM-01A; não controla aeronave |
+| `simulation.config` | Limites, condições iniciais e perturbações do simulador | Implementado em SIM-01B |
+| `simulation.model` | Seguidor P baseado em telemetria e planta cinemática limitada | Implementado em SIM-01B; modelo simplificado |
+| `simulation.runner` | Relógio manual, amostragem, observações e métricas | Implementado em SIM-01B; não executa missão supervisionada |
 | `adapters.mock` | Conexão em memória, telemetria indisponível e erros explícitos | Implementado |
-| `cli` | Inspeção local e validação; montagem do backend de teste | Implementado |
+| `cli` | Inspeção, validação, planejamento e simulação offline | Implementado |
 | `mission` | Sequência de estados e seleção de objetivos | Planejado |
 | `estimation` | Estimar posição, velocidade, distância e incerteza | Planejado |
 | `perception` | Detecção, classificação e identidade de balões | Planejado |
@@ -35,7 +39,10 @@ flowchart TD
     M[Missão e supervisão futuras] -.-> PORT
     M -.-> CLOCK
     M -.-> CFG
-    SIM[Simulação com dinâmica futura] -.-> TRAJ[Gerador matemático implementado]
+    SIM[Simulação cinemática SIM-01B] --> TRAJ[Gerador matemático SIM-01A]
+    CLI --> SIM
+    SIM --> TEL[Telemetria observada]
+    SIM --> MET[Métricas ground truth e CSV]
     TRAJ --> CFG
     TRAJ --> TYPES[Tipos fundamentais]
     PX4[Adaptador PX4 futuro] -.-> PORT
@@ -128,6 +135,34 @@ posição, velocidade, aceleração e indicação de permanência **nominal**.
 `Acceleration3D` expressa a aceleração separadamente da velocidade.
 O agendamento é global, acrescenta fronteiras exatas e coalesce timestamps que
 coincidem numericamente, sem emitir amostras duplicadas.
+
+## Simulador cinemático SIM-01B
+
+`simulation.config` valida o passo, taxa de registro, ganho, limites cinemáticos,
+condição inicial e configuração de perturbações. `simulation.model` separa
+controlador e planta: o controlador recebe somente `Telemetry` observada e
+`TrajectorySample`; calcula `v_cmd = v_ref + Kp(p_ref - p_obs)`, limita XY como
+vetor e Z separadamente, e limita a aceleração 3D. A planta soma eventual
+aceleração externa, limita novamente aceleração e escala a aceleração aplicada
+quando necessário para respeitar ambos os limites de velocidade após Euler.
+Atualiza velocidade por Euler e posição pelo trapézio; no solo, restringe z e
+vz, registrando `IMPACT` ou `RESTING_CONSTRAINT` à parte.
+
+`simulation.runner` avança `ManualClock` sem espera de tempo real, integra com o
+passo configurado e registra em frequência própria incluindo t=0 e o extremo
+final. `SimulationFrame` mantém referência, estado verdadeiro e telemetria
+observada distintos; apenas o campo observado alimenta o controlador. Ruído de
+medição usa gerador pseudoaleatório local com seed configurada. RMSE e erros
+avaliam estado verdadeiro nos timestamps registrados; os máximos de velocidade
+e aceleração percorrem todos os passos internos. O CSV identifica perfil,
+tempo lógico, segmentos, referência, estado verdadeiro, observação, erros e
+contatos.
+
+Os perfis oficial e de desenvolvimento são validados explicitamente. No perfil
+de desenvolvimento, 5 s não satisfazem nem representam o requisito oficial de
+60 s. Nem a execução oficial do simulador comprova permanência contínua medida,
+aprovação de limites, pouso seguro ou voo. O modelo não inclui aerodinâmica,
+atitude, motores, bateria, sensores físicos ou dinâmica específica DJI.
 
 As quatro permanências de 60 s totalizam 240 s nominais. Com os parâmetros
 iniciais, a duração total é 330 s e a distância horizontal é 6 m. Pouso termina

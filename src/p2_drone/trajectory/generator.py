@@ -168,6 +168,31 @@ class TrajectoryPlan:
     def nominal_hover_segments(self) -> int:
         return sum(s.kind is SegmentKind.HOVER for s in self.segments)
 
+    def reference_at(self, elapsed_s: float) -> TrajectorySample:
+        """Avalia a referência analítica em um instante, sem discretização prévia."""
+        instant = finite_number(elapsed_s, "elapsed_s", minimum=0)
+        boundaries: list[float] = []
+        total = 0.0
+        for segment in self.segments:
+            total += segment.duration_s
+            boundaries.append(total)
+        if instant > total:
+            raise ValueError("elapsed_s ultrapassa a duração da trajetória")
+        segment_index = min(bisect_left(boundaries, instant), len(self.segments) - 1)
+        segment_start = 0.0 if segment_index == 0 else boundaries[segment_index - 1]
+        segment = self.segments[segment_index]
+        local_time = min(max(instant - segment_start, 0.0), segment.duration_s)
+        position, velocity, acceleration = segment.evaluate(local_time)
+        return TrajectorySample(
+            timestamp=Timestamp(instant, self.samples[0].timestamp.clock_id),
+            segment_id=segment.segment_id,
+            kind=segment.kind,
+            position=position,
+            velocity=velocity,
+            acceleration=acceleration,
+            nominal_dwell=segment.kind is SegmentKind.HOVER,
+        )
+
 
 def _build_segments(config: SquareConfig) -> tuple[TrajectorySegment, ...]:
     planning = config.planning
@@ -246,25 +271,13 @@ def generate_square_trajectory(
     boundary_tuple = tuple(boundaries)
     sample_times = _sample_times(total, frequency, boundary_tuple)
 
-    samples: list[TrajectorySample] = []
-    segment_index = 0
-    segment_start_time = 0.0
-    for instant in sample_times:
-        while (segment_index < len(segments) - 1
-               and instant > boundary_tuple[segment_index]
-               and not isclose(instant, boundary_tuple[segment_index], rel_tol=1e-12, abs_tol=1e-12)):
-            segment_start_time = boundary_tuple[segment_index]
-            segment_index += 1
-        segment = segments[segment_index]
-        local_time = min(max(instant - segment_start_time, 0.0), segment.duration_s)
-        position, velocity, acceleration = segment.evaluate(local_time)
-        samples.append(TrajectorySample(
-            timestamp=Timestamp(instant, sample_clock),
-            segment_id=segment.segment_id,
-            kind=segment.kind,
-            position=position,
-            velocity=velocity,
-            acceleration=acceleration,
-            nominal_dwell=segment.kind is SegmentKind.HOVER,
-        ))
+    # Cria uma amostra inicial provisória para fixar o domínio temporal do plano;
+    # reference_at reutiliza o mesmo avaliador analítico na amostragem e simulação.
+    samples = [TrajectorySample(
+        timestamp=Timestamp(0.0, sample_clock), segment_id=segments[0].segment_id,
+        kind=segments[0].kind, position=segments[0].start,
+        velocity=Velocity3D(0, 0, 0), acceleration=Acceleration3D(0, 0, 0),
+    )]
+    provisional = TrajectoryPlan(segments, tuple(samples), frequency)
+    samples = [provisional.reference_at(instant) for instant in sample_times]
     return TrajectoryPlan(tuple(segments), tuple(samples), frequency)

@@ -21,7 +21,7 @@ class CliTests(unittest.TestCase):
         result = self.run_cli('--help')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn('diagnose', result.stdout)
-        self.assertIn('ainda não implementados', result.stdout)
+        self.assertIn('monitor, replay, run', result.stdout)
 
     def test_diagnose(self):
         result = self.run_cli('diagnose')
@@ -56,9 +56,42 @@ class CliTests(unittest.TestCase):
                 self.assertEqual(self.run_cli(*args).returncode, 2)
 
     def test_future_commands_remain_unimplemented(self):
-        for command in ('simulate', 'monitor', 'replay', 'run'):
+        for command in ('monitor', 'replay', 'run'):
             with self.subTest(command=command):
                 self.assertEqual(self.run_cli(command).returncode, 2)
+
+    def test_simulate_profiles_and_export(self):
+        import csv
+        for profile, duration, count in (("square_dev", "110", 1101), ("square", "330", 3301)):
+            with self.subTest(profile=profile), tempfile.TemporaryDirectory() as directory:
+                output = Path(directory) / "simulation.csv"
+                result = self.run_cli(
+                    "simulate", "--config", str(ROOT / f"configs/{profile}.yaml"),
+                    "--sim-config", str(ROOT / "configs/simulation.yaml"),
+                    "--output", str(output),
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(f"Duração simulada: {duration}.000000 s", result.stdout)
+                self.assertIn(f"Amostras: {count}", result.stdout)
+                self.assertIn("Métricas de posição: ground_truth", result.stdout)
+                with output.open(encoding="utf-8", newline="") as stream:
+                    rows = list(csv.DictReader(stream))
+                self.assertEqual(len(rows), count)
+                self.assertEqual(rows[0]["timestamp_s"], "0")
+                self.assertEqual(float(rows[-1]["timestamp_s"]), float(duration))
+                self.assertEqual(rows[0]["profile_type"], "development" if profile.endswith("dev") else "official")
+                self.assertIn("observed_x_m", rows[0])
+                self.assertIn("true_ax_mps2", rows[0])
+
+    def test_simulate_invalid_simulation_config(self):
+        with tempfile.TemporaryDirectory() as directory:
+            bad = Path(directory) / "bad.yaml"
+            bad.write_text("bad: true\n", encoding="utf-8")
+            result = self.run_cli("simulate", "--config", str(ROOT / "configs/square_dev.yaml"),
+                                  "--sim-config", str(bad))
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("Falha na simulação", result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
 
     def test_plan_and_csv_export(self):
         with tempfile.TemporaryDirectory() as output_directory:

@@ -38,7 +38,7 @@ def diagnose() -> int:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="p2-drone", description="Planejamento e contratos, sem execução de voo",
-        epilog="Planejados, ainda não implementados: simulate, monitor, replay, run.",
+        epilog="Planejados, ainda não implementados: monitor, replay, run.",
     )
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("diagnose", help="diagnóstico Python e backend inerte")
@@ -48,6 +48,10 @@ def main(argv: list[str] | None = None) -> int:
     plan.add_argument("--config", required=True, help="caminho do arquivo YAML")
     plan.add_argument("--frequency", type=float, help="frequência de amostragem em Hz; padrão do perfil")
     plan.add_argument("--output", help="exportar as amostras para CSV")
+    simulate = commands.add_parser("simulate", help="simulação cinemática offline acelerada")
+    simulate.add_argument("--config", required=True, help="perfil nominal da trajetória em YAML")
+    simulate.add_argument("--sim-config", required=True, help="parâmetros do simulador em YAML")
+    simulate.add_argument("--output", help="exportar amostras da simulação para CSV")
     args = parser.parse_args(argv)
     if args.command == "diagnose":
         return diagnose()
@@ -62,6 +66,29 @@ def main(argv: list[str] | None = None) -> int:
     except ConfigError as exc:
         print(f"Configuração inválida: {exc}", file=sys.stderr)
         return 2
+    if args.command == "simulate":
+        from p2_drone.simulation import (
+            SimulationConfigError, load_simulation_config, run_simulation,
+        )
+        from p2_drone.trajectory import generate_square_trajectory
+
+        try:
+            sim_config = load_simulation_config(args.sim_config)
+            trajectory = generate_square_trajectory(config)
+            run = run_simulation(
+                trajectory, sim_config, profile_id=config.profile,
+                profile_type=config.profile_type,
+            )
+            if args.output:
+                _write_simulation_csv(args.output, run)
+        except (OSError, ValueError, SimulationConfigError) as exc:
+            print(f"Falha na simulação: {exc}", file=sys.stderr)
+            return 2
+        _print_simulation(run)
+        if args.output:
+            print(f"CSV exportado: {args.output} ({len(run.samples)} amostras)")
+        print("Simulação cinemática; não comprova permanência contínua nem voo físico")
+        return 0
     if args.command == "plan":
         from p2_drone.trajectory import generate_square_trajectory
 
@@ -131,6 +158,58 @@ def _write_trajectory_csv(path: str, trajectory) -> None:
                 "ax_mps2": f"{sample.acceleration.x:.12g}",
                 "ay_mps2": f"{sample.acceleration.y:.12g}",
                 "az_mps2": f"{sample.acceleration.z:.12g}",
+            })
+
+
+def _print_simulation(run) -> None:
+    metrics = run.metrics
+    print(f"Perfil: {run.profile_id} ({run.profile_type})")
+    print(f"Duração simulada: {run.simulated_duration_s:.6f} s")
+    print(f"Tempo computacional: {run.computation_time_s:.6f} s")
+    print(f"Amostras: {len(run.samples)}")
+    print(f"Métricas de posição: {metrics.source}")
+    print(f"RMSE 3D de posição: {metrics.position_rmse_m:.9f} m")
+    print(f"Erro horizontal máximo: {metrics.maximum_horizontal_error_m:.9f} m")
+    print(f"Erro vertical máximo: {metrics.maximum_vertical_error_m:.9f} m")
+    print(f"Velocidade horizontal máxima: {metrics.maximum_horizontal_speed_mps:.9f} m/s")
+    print(f"Velocidade vertical máxima: {metrics.maximum_vertical_speed_mps:.9f} m/s")
+    print(f"Aceleração máxima: {metrics.maximum_acceleration_mps2:.9f} m/s²")
+    print(f"Erro final de posição: {metrics.final_position_error_m:.9f} m")
+    print(f"Seed: {run.seed}; perturbações: {'ativas' if run.perturbations_enabled else 'desativadas'}")
+
+
+def _write_simulation_csv(path: str, run) -> None:
+    fields = (
+        "profile_id", "profile_type", "timestamp_s", "segment_id", "segment_kind",
+        "nominal_dwell", "reference_x_m", "reference_y_m", "reference_z_m",
+        "true_x_m", "true_y_m", "true_z_m", "observed_x_m", "observed_y_m",
+        "observed_z_m", "reference_vx_mps", "reference_vy_mps", "reference_vz_mps",
+        "true_vx_mps", "true_vy_mps", "true_vz_mps", "true_ax_mps2",
+        "true_ay_mps2", "true_az_mps2", "horizontal_error_m", "vertical_error_m",
+        "position_error_m", "ground_contact", "seed", "perturbations_enabled",
+    )
+    with Path(path).open("w", newline="", encoding="utf-8") as stream:
+        writer = csv.DictWriter(stream, fieldnames=fields)
+        writer.writeheader()
+        for frame in run.samples:
+            ref, truth = frame.reference, frame.true_state
+            observed = frame.observed.position.value
+            writer.writerow({
+                "profile_id": run.profile_id, "profile_type": run.profile_type,
+                "timestamp_s": f"{frame.simulation_time_s:.12g}",
+                "segment_id": ref.segment_id, "segment_kind": ref.kind.value,
+                "nominal_dwell": str(ref.nominal_dwell).lower(),
+                **{f"reference_{axis}_m": f"{getattr(ref.position, axis):.12g}" for axis in "xyz"},
+                **{f"true_{axis}_m": f"{getattr(truth.position, axis):.12g}" for axis in "xyz"},
+                **{f"observed_{axis}_m": f"{getattr(observed, axis):.12g}" for axis in "xyz"},
+                **{f"reference_v{axis}_mps": f"{getattr(ref.velocity, axis):.12g}" for axis in "xyz"},
+                **{f"true_v{axis}_mps": f"{getattr(truth.velocity, axis):.12g}" for axis in "xyz"},
+                **{f"true_a{axis}_mps2": f"{getattr(truth.acceleration, axis):.12g}" for axis in "xyz"},
+                "horizontal_error_m": f"{frame.horizontal_error_m:.12g}",
+                "vertical_error_m": f"{frame.vertical_error_m:.12g}",
+                "position_error_m": f"{frame.position_error_m:.12g}",
+                "ground_contact": frame.ground_contact.value,
+                "seed": run.seed, "perturbations_enabled": str(run.perturbations_enabled).lower(),
             })
 
 

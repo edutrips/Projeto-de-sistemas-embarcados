@@ -1,4 +1,4 @@
-# Diagnóstico — CORE-01
+# Diagnóstico — CORE-01 / SIM-01B
 
 Comece com `.venv/bin/p2-drone diagnose`. A saída identifica o interpretador,
 ambiente virtual, pacote instalado, PyYAML e backend. Ela não testa conectividade
@@ -17,6 +17,32 @@ são resultados esperados do backend inerte.
 | Arquivos de `core` somem do Git | Conferir exceção `!src/p2_drone/core/` no `.gitignore` |
 
 ## Diagnóstico independente
+
+## Simulação SIM-01B
+
+Execute sem infraestrutura externa e confira perfil e caminho de configuração:
+
+```bash
+.venv/bin/p2-drone simulate --config configs/square_dev.yaml --sim-config configs/simulation.yaml --output /tmp/simulation_dev.csv
+```
+
+Confirme `profile_type`, `seed`, `perturbations_enabled` e a coluna
+`timestamp_s`. O modo padrão desativa ruído e aceleração externa. Com perturbações
+ativas, a mesma seed e configuração reproduzem as amostras; outra seed altera o
+ruído. O estado verdadeiro alimenta a integração e as métricas; somente posição
+e velocidade observadas chegam ao cálculo de aceleração de controle.
+
+Se o movimento parecer saturado, reveja `max_horizontal_speed_mps`,
+`max_vertical_speed_mps`, `max_acceleration_mps2` e `time_step_s` em
+`configs/simulation.yaml`. Saturação é explícita e pode aumentar o erro de
+seguimento. Ajustar limites do simulador não aprova parâmetros de voo. Os máximos
+reportados são medidos em todos os passos internos, enquanto RMSE/erros são
+avaliados nos instantes amostrados e usam ground truth.
+
+Contato `impact` ou `resting_constraint` informa apenas a aplicação da restrição
+matemática do plano z=0; não é evidência de pouso físico seguro. Erros de YAML
+aparecem como `Falha na simulação` com status 2; confira campos obrigatórios,
+valores finitos e limites compatíveis com as condições iniciais.
 
 Execute separadamente os arquivos `test_types.py`, `test_config.py`,
 `test_clock_backend.py` e `test_cli.py`, conforme o manual. Tipos e relógio não

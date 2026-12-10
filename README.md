@@ -217,7 +217,7 @@ Os arquivos do projeto não são removidos por esse comando.
 **Ainda não implementado:**
 
 - Controle autônomo via ROS 2 / PX4 Offboard.
-- Missão da Questão 1: decolagem até **1,80 m**, quadrado de **1,50 m** de lado, permanência contínua de **60 s em cada vértice**, retorno e pouso.
+- Missão supervisionada da Questão 1 em Gazebo ou equipamento real: decolagem até **1,80 m**, quadrado de **1,50 m** de lado, permanência física contínua de **60 s em cada vértice**, retorno e pouso. Há um simulador cinemático Python offline, mas ele não verifica permanência nem pouso físico.
 - Testes quantitativos, registro de evidências e desenvolvimento da Questão 2.
 - Integração com drone físico. **DJI Mini 4 Pro não executa PX4**; a interface para o teste real precisará ser definida separadamente.
 
@@ -238,12 +238,13 @@ Os arquivos do projeto não são removidos por esse comando.
 - [Docker Compose](https://docs.docker.com/compose/)
 - [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/install-guide.html)
 
-## 13. Fundação Python — CORE-01 (10/12/2026)
+## 13. Núcleo Python — CORE-01, SIM-01A e SIM-01B (10/12/2026)
 
 O pacote `p2-drone` acrescenta contratos independentes de hardware, configuração
 validada da Questão 1, relógios injetáveis, backend de teste inerte e CLI.
-**Não implementa voo autônomo, controle físico ou simulação de movimento.**
-As instruções Docker acima permanecem aplicáveis à infraestrutura existente.
+Inclui também trajetória matemática e um simulador cinemático offline. Não
+implementa missão supervisionada, controle físico ou simulação aerodinâmica.
+As instruções Docker acima permanecem aplicáveis à infraestrutura PX4 existente.
 
 Instalação e execução na raiz do repositório, sem iniciar Docker ou ROS 2:
 
@@ -254,13 +255,15 @@ python -m pip install -e .
 p2-drone --help
 p2-drone diagnose
 p2-drone validate-config --config configs/square.yaml
+p2-drone simulate --config configs/square_dev.yaml --sim-config configs/simulation.yaml
 python -m unittest discover -s tests/unit -v
 ```
 
 Python mínimo: 3.10; validado com 3.12.3. Única dependência de execução: PyYAML.
 Para o procedimento offline utilizado nesta entrega, veja o manual.
-`plan` gera referências matemáticas nominais. Os comandos `simulate`, `monitor`,
-`replay` e `run` ainda não existem.
+`plan` gera referências matemáticas nominais; `simulate` acompanha a trajetória
+com um modelo cinemático simplificado e acelerado, sem depender de Docker, ROS 2
+ou Gazebo. `monitor`, `replay` e `run` continuam planejados.
 
 O perfil configura 1,80 m de altura, arestas de 1,50 m, quatro permanências
 contínuas de 60 s e retorno a A sem segunda permanência obrigatória.
@@ -282,4 +285,14 @@ p2-drone plan --config configs/square.yaml
 p2-drone plan --config configs/square.yaml --frequency 5 --output trajectory.csv
 ```
 
-SIM-01A gera o plano matemático. Próximo gate: **SIM-01B**, não iniciado automaticamente.
+SIM-01B fornece perfis `configs/square_dev.yaml` (5 s) e
+`configs/square.yaml` (60 s por vértice), ambos com a mesma geometria e tempos de
+movimento. Para exportar registros completos, acrescente
+`--output /tmp/simulation.csv` ao comando `simulate`. As métricas de erro usam o
+estado verdadeiro nos instantes registrados; máximos cinemáticos inspecionam
+todos os passos internos. A execução oficial é somente simulação e não confirma
+60 s contínuos em voo ou pouso físico.
+
+Os limites de `configs/simulation.yaml` são ilustrativos e exclusivos do modelo
+cinemático, não aprovados para voo. O simulador não modela aerodinâmica, atitude,
+motores ou o DJI Mini 4 Pro. SIM-01C (visualização) é o próximo gate.
