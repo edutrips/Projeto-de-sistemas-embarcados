@@ -331,3 +331,121 @@ R04 é validar esse envelope (hélices/câmera/motores), suas incertezas e ensai
 curta distância com variação de pose, iluminação e oclusão. Q2-03 não iniciada.
 Nenhum comando SITL de armamento/voo, nenhuma alteração de failsafe, nenhum
 comando físico, commit ou push. Manifesto anterior conferido sem divergências.
+
+## Q2-03 — verificação da lógica autônoma, sem voo
+
+**PASS_FSM**, evidências `logs/q2_03_run01/accepted_runs/` e
+`analysis_final/analysis.json`. Isso não é PASS da Questão 2 oficial, voo Gazebo
+ou hardware. O enunciado v2.5 continua sendo a referência; Q1 física é pré-requisito
+para Q2 física, não para estes testes sem voo. SysML local Q1 foi inspecionado;
+modelo SysML Q2 permanece pendência acadêmica, sem alteração implícita do Q1.
+
+### Unitários e regressão
+
+`test_balloon_mission.py`: **62 testes novos**; baseline de 193 preservado,
+total **255 testes** no ambiente completo. Logs autoritativos:
+`regression_gate.log` e `regression_minimal_gate.log`. O ambiente
+mínimo pula apenas os 25 testes opcionais OpenCV anteriores; tracking/FSM/controle
+novos não precisam de OpenCV ou ROS. Os 40 testes PX4 anteriores passam.
+
+Cobertura: associação de um/vários alvos e mesma cor, incertezas sobrepostas,
+ambiguidade nos dois sentidos, compensação da pose/heading, confirmação,
+perda/recuperação, salto que não pode criar identidade nova, memória de visitados,
+seleção determinística, sinais FLU/NEU/NED, inversão com atitude, interpolação e
+recusa de extrapolação, montagem da câmera injetada, falta explícita de atitude,
+velocidade/aceleração/step/yaw saturados, banda inteira e certificação oficial,
+clock/pose inválidos, frames antigos/repetidos, ausência de frame novo sem crédito,
+colisão, energia, comunicação, timeout global/preflight e volume excedido.
+
+O worker lento é bloqueado por um evento de teste enquanto o heartbeat de memória
+continua produzindo 20 referências/heartbeats; fila mantém só o último job. Não
+há chamada OpenCV sob lock do executor PX4. O gate oficial envia **zero chamadas**
+ao backend quando a validação não existe. Tolerância numérica de 1 ns resolve
+representação de timestamps, sem permitir ganho de tempo de hold. A comparação
+de duração é estrita `>=` ao mínimo do perfil.
+
+### Malha fechada e análise independente
+
+Planta Q1 inalterada com sensor de contato virtual; heading possui atuador ideal
+limitado. Sensor sintético: FOV, posição relativa com ruído Gaussian de 1 mm,
+incerteza de engenharia Q2-02, perda/ambiguidade configuradas. Não é renderização
+Gazebo nem simulação física de iluminação/oclusão/energia. Cena é exclusiva do
+simulador; controlador e FSM só recebem observações. Seed 42. Câmera 10 Hz,
+controle/telemetria 20 Hz e tempo lógico `mission-kinematic` da planta.
+
+| Caso | Resultado esperado e observado |
+|---|---|
+| single | COMPLETED, 1 ID/visita |
+| three | COMPLETED, 3 IDs/visitas |
+| same_color | COMPLETED, 2 IDs distintos de mesma cor |
+| no_targets | FAILED por busca limitada; pouso confirmado |
+| approach_loss | COMPLETED após pausa e nova confirmação |
+| hold_loss | COMPLETED com intervalo novo integral, sem somar trecho anterior |
+| telemetry_loss | FAILED; referência de frenagem fixa, sem crédito de permanência |
+| duplicate_visit | Só 1 visita de alvo físico; FAILED ao não encontrar segundo alvo |
+| cancel | ABORTED; nunca COMPLETED |
+| controller_failure | FAILED e ação segura supervisionada |
+| energy_low | FAILED; sem sucesso indevido |
+| ambiguous_identity | FAILED após recuperação limitada |
+| retreat_unverified | FAILED sem autorizar recuo |
+| non_target_color | Apenas vermelho visitado; azul continua obstáculo conhecido |
+| blocked_path | FAILED antes de avançar pela margem do balão não selecionado |
+| moving_target | COMPLETED sob movimento lento controlado |
+| development_60 | COMPLETED; 3 intervalos >=60 s no perfil conservador |
+| official_logic | COMPLETED apenas como fixture artificial da lógica oficial |
+| official_blocked | FAILED em t=0, zero comandos |
+
+O caso `development_60` terminou em **277,05 s lógicos**, com permanências de
+60,1 s, 60,0 s e 60,0 s (total 180,1 s). A análise independente confirma intervalos
+por imagens novas, lacunas <=0,20 s, telemetria e identidade válidas em todo o
+intervalo, rapidez de hover <=0,08 m/s e banda completa autorizada. Reassocia os
+alvos físicos com truth reservado à análise, impedindo contar o mesmo alvo duas
+vezes sob IDs diferentes. As referências respeitam saturações e deslocamento.
+O proxy geométrico verdadeiro durante os holds de desenvolvimento ficou
+aproximadamente entre 0,898 e 1,014 m, sem certificação do envelope completo.
+
+A fixture oficial é deliberadamente artificial: clearance informado/certificado
+é sintético, enquanto a geometria real do laboratório fica ~0,90 m. Seu intervalo
+>=60 s verifica apenas FSM, reset e contrato lógico. Não comprova a escala de
+clearance, a faixa R04 ou desempenho do controlador real. Referências limitadas
+a 0,18 m/s produziram pico observado ~0,203 m/s fora do HOLD; a resposta dinâmica
+não é certificada pela saturação. Frenagem de emergência substitui referências
+por hold fixo, sem afirmar mudança instantânea da velocidade física.
+
+A regressão intermediária identificou somente uma igualdade exata inadequada no
+teste de montagem (resíduo ~4e−17); a comparação passou a usar precisão numérica,
+sem ampliar bandas/tolerâncias da missão. Blocos anteriores permanecem preservados.
+O teste de cancelamento pela CLI (`--cancel-after 15`) terminou ABORTED com pouso/
+desarme virtuais e zero visitas. SIGINT/SIGTERM acionam a mesma solicitação.
+
+### Integração, rastreabilidade e limites
+
+Diagnóstico ROS real exclusivamente passivo: interfaces/timestamps/telemetria
+~49,88 Hz, pousado/desarmado e nenhum evento de comando. Preflight/GCS não foram
+contornados. Extensão de yaw validada em transporte de memória (20 heartbeats e
+20 referências), com sinais NED e heading. Pixels arquivados Q2-02 confirmaram
+três tracks e chegaram à referência em memória; pose/clock desse probe são
+fixtures explícitas, não sincronização real. Q2-04 ainda deverá validar clocks,
+atitude completa, ligação dos callbacks, dinâmica e ambiente operacional.
+
+| Requisito acadêmico | Componentes | Teste/evidência | Limitação |
+|---|---|---|---|
+| R01 configuração | `balloon.config` | YAML estrito, rejeição de coordenadas, parâmetros nos summaries | Cenário separado; hipóteses devem acompanhar entrega |
+| R02 percepção | detector Q2-02 + worker/inbox | baseline 193, pixels arquivados no probe | Câmera virtual; físico e visibilidade a 5 cm pendentes |
+| R03 autonomia | tracking/FSM/controle | 19 cenários, transições, referências e IDs | Somente cinemático |
+| R04 distância/60 s | `hold_authorized`, `ContinuousHover` | três holds de desenvolvimento >=60 s; fixture oficial bloqueada/sintética | Envelope/clearance oficial não validados |
+| R05 estimação isolada | observações e poses observadas | AST sem import/acesso a truth; análise separada | Sensor sintético não prova precisão real |
+| R06 restrições | volume/corredores + guarda de tracks | blocked_path, volume, recuo não verificado | Sem detector geral de obstáculos; não declarar atendimento integral |
+| R07 falhas | guardas/recovery/abort/backend | perda, comunicação, energia, cancelamento, timeouts | Bateria/collision são sensores sintéticos; disponibilidade real pendente |
+| R08 observabilidade | JSONL/transições/summaries | tracking, alvos, hold, referências, gráficos | Sem painel de voo real |
+| R09 reprodução | CLI/config/seed/receita | comandos MANUAL, `run_suite.py`, testes e SHA256 | Necessita artefatos arquivados para probe de pixels |
+| P01–P06 reutilização | backend/monitores/planta Q1 | 193 anteriores preservados, 40 PX4 PASS | Q1 física ainda não demonstrada |
+
+Não há comando de voo/armamento SITL ou hardware. Sem alterações Android/DJI,
+firmware ou failsafes, sem sudo/limpeza/commit/push. Defaults não assumem espaço
+livre, e nenhuma política RTH por GNSS foi adicionada. Oficial/hardware não prontos.
+Q2-04 não iniciada.
+
+Caso assíncrono adicional: uma lacuna de telemetria de 0,16 s (limite 0,15 s),
+com imagem ainda fresca e sem novo frame nesse tick (limite 0,20 s), reinicia
+imediatamente o hold. Não se espera a próxima imagem para invalidar continuidade.

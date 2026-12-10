@@ -782,3 +782,122 @@ superfície completa. Não fornecer precisão de 5 cm a partir de erro entre pro
 A detecção é válida para as condições simuladas testadas; raio real desconhecido,
 oclusão disfarçada, iluminação/calibração diferentes e alvo recortado limitam o
 método. Nenhuma aproximação ou voo físico foi autorizado. Q2-03 não iniciada.
+
+## Q2-03 — missão visual em malha fechada cinemática
+
+**Sem voo PX4/Gazebo ou físico.** A CLI desta etapa não abre ROS nem oferece
+backend de voo. Reutiliza a venv existente da Q2-02; nenhuma dependência foi
+instalada. Executar da raiz do repositório. Usar sempre saídas novas: as
+ferramentas recusam sobrescrita. As evidências autoritativas estão em
+`logs/q2_03_run01/accepted_runs/` e `analysis_final/`.
+
+```bash
+# Um balão, permanência reduzida de desenvolvimento:
+.venv-vision/bin/python scripts/q2_mission.py --scenario single --output logs/q2_03_run01/single_first
+# Três balões, >=60 s por alvo, ainda no perfil conservador:
+.venv-vision/bin/python scripts/q2_mission.py --scenario three --hold 60 --output logs/q2_03_example_new
+# Cancelamento observado/confirmado; Ctrl-C ou SIGTERM também solicitam cancelamento:
+.venv-vision/bin/python scripts/q2_mission.py --scenario single --cancel-after 15 --output logs/q2_03_run01/operator_cli_cancel
+```
+
+O primeiro e o terceiro comandos foram efetivamente utilizados nesta sessão.
+O segundo é reprodução equivalente do caso `development_60`, adquirido na suíte
+abaixo. Não repetir os nomes já existentes. O cancelamento terminou ABORTED,
+zero visitas e pouso/desarme virtuais confirmados; exit2 indica encerramento sem
+conclusão de missão. O estado COMPLETED é reservado à missão concluída.
+
+Configuração `configs/balloon_mission.yaml`: cores desejadas, quantidade de alvos,
+altitude relativa, busca por yaw, limites espaciais, ganhos, saturações,
+tracking/freshness, recuperação, recuo, timeouts e os dois perfis. Não adicionar
+coordenadas dos balões: o loader estrito as rejeita. A montagem da câmera deve
+concordar com `configs/perception.yaml`. Configuração de cenário só existe no
+módulo de testes `simulation.balloon_mission`; não é acessível pela porta da FSM.
+
+Desenvolvimento usa clearance **proxy** 0,90 m, banda [0,65;1,15] m, sem cumprir
+R04. `--hold` só altera a duração desse perfil; `--hold 60` não o torna oficial.
+Busca é yaw limitado, sem translação exploratória. Uma visita completa exige
+permanência e recuo antes de selecionar outro ID. Cor não é identidade.
+
+```bash
+# Contrato oficial bloqueado antes de qualquer comando, saída esperada FAILED:
+.venv-vision/bin/python scripts/q2_mission.py --profile official --scenario single --output logs/q2_03_official_blocked_new
+# Somente fixture cinemática da lógica de 0<d<=0.05/60 s:
+.venv-vision/bin/python scripts/q2_mission.py --profile official --official-logic-test --scenario single --output logs/q2_03_official_logic_new
+```
+
+Esses dois casos foram adquiridos pela suíte com os mesmos parâmetros. A fixture
+informa clearance artificial certificado para testar a lógica. A distância
+geométrica proxy real do laboratório permanece ~0,90 m. Nenhum desses resultados
+valida geometria de 5 cm, voo Gazebo ou hardware. A flag é aceita somente junto
+a `--profile official` e a porta cinemática; o gate não permite voo oficial.
+
+### Suíte e evidências quantitativas
+
+Comandos efetivamente utilizados, sem espera de tempo real e sem comandos de voo:
+
+```bash
+sha256sum configs/balloon_mission.yaml > logs/q2_03_run01/validated_config.sha256
+.venv-vision/bin/python logs/q2_03_run01/run_suite.py logs/q2_03_run01/accepted_runs
+MPLCONFIGDIR=/tmp/p2-q2-03-plots .venv-vision/bin/python scripts/q2_mission_analyze.py --evidence logs/q2_03_run01 --runs-dir accepted_runs --output logs/q2_03_run01/analysis_final
+MPLCONFIGDIR=/tmp/p2-q2-03-final .venv-vision/bin/python -m unittest discover -s tests/unit -v
+MPLCONFIGDIR=/tmp/p2-q2-03-minimal .venv/bin/python -m unittest discover -s tests/unit -v
+```
+
+`run_suite.py` está preservado como receita exata nas evidências; recebe diretório
+novo e executa os 19 casos, incluindo três permanências de 60 s. Para repetir,
+escolher outro diretório, informar seu nome em `--runs-dir` e outra saída de análise.
+Os blocos anteriores `development/`, `final_runs/`, `verified_runs/` e análises
+intermediárias ficam preservados para auditoria. `accepted_runs` incorpora pose
+com atitude explícita, montagem injetada e frenagem por última pose válida na
+perda de telemetria. Nenhuma tolerância foi ampliada para obter aprovação.
+
+Cada caso salva `summary.json`, `transitions.json`, `mission.jsonl` (observações,
+tracking, referências, telemetria, hover, eventos) e `reference_truth.jsonl`,
+reservado exclusivamente à análise. A análise reconta intervalos pela fonte,
+verifica dados/identidade/banda/rapidez e associa o alvo físico independentemente.
+Gera JSON consolidado, trajetória XY/3D, permanências e recuperação por perda.
+
+O relógio dos ensaios é `mission-kinematic`, `ManualClock` da planta em segundos;
+controle/telemetria a 20 Hz e câmera sintética a 10 Hz. A execução é acelerada:
+277,05 s lógicos não significam 277,05 s de parede ou voo real. Ticks sem imagem
+nova não acrescentam permanência; observações explicitamente repetidas/antigas,
+perda, ambiguidade, colisão ou telemetria interrompida reiniciam a contagem.
+
+### Inicialização passiva e integração preparada
+
+Diagnóstico **somente passivo** efetivamente executado no container existente:
+
+```bash
+docker exec p2-q2-simulator /usr/local/bin/ros2-entrypoint.sh python3 /workspace/scripts/px4_cli.py diagnose --backend px4 --output /workspace/logs/q2_03_run01/px4_passive_diagnose.json
+# Interface visual/PX4, apenas transporte em memória:
+.venv-vision/bin/python scripts/q2_integration_check.py --output logs/q2_03_run01/px4_interface_memory.json
+```
+
+O diagnóstico real observou pousado/desarmado, telemetria ~49,88 Hz e zero eventos
+de comando. GCS/preflight ausentes não foram contornados. O probe de memória
+publicou 20 referências e 20 heartbeats em memória, zero comandos de voo; não
+substitui teste real do yaw ou Offboard. `camera_packet_integration.json` comprova
+pixels arquivados Q2-02→detector→mailbox/clock/pose de fixture→tracking→referência
+em memória, com as três cores. Não é sincronização de câmera e pose ao vivo.
+
+A futura Q2-04 deve conectar callbacks Image/CameraInfo existentes ao
+`DetectorWorker`, enviar frames à `ObservationInbox`, alimentar `PoseBuffer` com
+posição/atitude observadas e validar continuamente `ImageClockMapping` antes de
+chamar `align_frame`/`BalloonMission.tick`. Usar `VisualPX4Backend` sobre o mesmo
+`RosTransport` e heartbeat; não chamar OpenCV sob seu lock. Mapear câmera-Gazebo
+para host/PX4 por offset não validado é proibido. Roll/pitch ausentes não devem
+virar zero; a exceção de nível é exclusiva do laboratório atestado.
+
+Forma **proposta, ainda não implementada nem executável**, para o gate futuro:
+`python scripts/q2_mission.py --backend px4 --profile development --allow-sitl-flight ...`.
+Não executar: a CLI atual rejeita essas opções. A Q2-04 deverá definir a entrada
+operacional após validar clocks, atitude, espaço controlado, resposta dinâmica e
+supervisão. Nenhum comando de voo Q2 foi publicado ao SITL ou hardware nesta etapa.
+
+Não declarar prontidão oficial/real: faltam envelope externo completo, referência
+independente, incerteza e observabilidade em 0–5 cm, controle/latência e margem
+contra contato. Não há percepção geral de obstáculos. `SafetyContext` bloqueia
+espaço/corredores não verificados; ausência de detecção não os certifica. Energia
+não observável fica explícita. Saturação de referência (0,18 m/s) é distinta da
+resposta da planta (~0,203 m/s fora do HOLD), que deverá ser medida/limitada no
+PX4 antes do voo. Nenhuma integração Android/DJI foi alterada. Q2-04 não iniciada.

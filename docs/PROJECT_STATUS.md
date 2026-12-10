@@ -29,6 +29,7 @@ comprovada. A infraestrutura Gazebo/PX4 existente simula um X500, não o DJI Min
 | PX4-02B | PASS: perfil oficial executado no Gazebo, quatro intervalos >=60 s e total >=240 s, retorno, pouso e desarme confirmados |
 | Q2-01 | PASS: mundo separado com X500/câmera frontal e três cores; 321 frames RGB em janela de 25 s; ausência/interrupção/recuperação verificadas sem voo |
 | Q2-02 | PASS para percepção: OpenCV/HSV, esfera calibrada, contrato FLU; 313 frames/25 s, referência estática independente e 193 testes; aproximação/5 cm pendentes |
+| Q2-03 | PASS_FSM: tracking e FSM visual; 19 cenários cinemáticos, três permanências >=60 s no perfil conservador; sem voo e oficial bloqueado |
 | Voo real | Pendente: integração, critérios aprovados e evidência física |
 
 ## SIM-01B — parâmetros e resultados observados
@@ -564,3 +565,98 @@ e `prior_bridge_restoration.json`; os 506 bytes originais foram identificados pe
 SHA256 anterior à tarefa e restaurados exatamente. A análise autoritativa é
 `evaluation_verified/analysis.json`, com as 198 evidências anteriores intactas.
 `evaluation_final` permanece como registro intermediário dessa descoberta.
+
+## Q2-03 — tracking, FSM e feedback visual (10/12/2026)
+
+**PASS_FSM em malha fechada cinemática. Sem voo Gazebo/PX4 ou físico; Q2-04 não
+iniciada.** Branch `feature/balloon-mission`, HEAD
+`cb71f02577437853671a21baaa3fba9baf5bf995`. Nenhum commit/push.
+
+O enunciado v2.5 e o SysML local foram revistos. R04 continua exigindo distância
+entre superfície do balão e envelope externo completo, incluindo hélices,
+`0 < d <= 0,05 m`, sem colisão, por >=60 s contínuos. Simulação usa relógio do
+simulador; demonstração física usa tempo real. O desenvolvimento sem voo Q2 pode
+ocorrer em paralelo; a progressão para Q2 **físico** ainda depende da demonstração
+Q1 física. O SysML existente cobre Q1 e não foi apresentado como modelo Q2.
+Nenhuma divergência de R04 foi relaxada: esta etapa comprova somente lógica.
+
+Implementados: associação geométrica um-para-um em coordenadas locais observadas,
+compensação de posição/atitude, incerteza/qualidade, IDs persistentes por missão,
+estados candidato/confirmado/selecionado/perdido/visitado/ambíguo e prevenção de
+recontagem. Reencontro sem identidade confiável interrompe progressão; cor não é
+identidade. Tracking, FSM e controlador não recebem coordenadas do cenário.
+
+FSM: IDLE, PREFLIGHT, TAKEOFF, SEARCH, SELECT_TARGET, ALIGN, APPROACH, HOLD,
+RECOVER, RETREAT, NEXT_TARGET, LAND, COMPLETED, ABORT, ABORTED e FAILED. Busca por
+yaw limitada, escolha determinística de alvo confirmado, alinhamento estável,
+aproximação proporcional incremental, permanência contínua, recuo condicionado,
+próximo alvo e pouso/desarmamento supervisionados. Cancelamento é ABORTED,
+nunca COMPLETED. `ContinuousHover`/`TelemetryGuard`, planta cinemática e caminho
+de pouso/interrupção do backend são reutilizados da Q1.
+
+Perfil de desenvolvimento: proxy alvo 0,90 m, banda inteira de incerteza dentro
+de [0,65;1,15] m e limite mínimo de avanço 0,55 m. A câmera fica aproximadamente
+a 1,39 m do centro quando alinhada, bem acima do caso recortado de 0,35 m da
+Q2-02. Margens consideram erro monocular, discrepância dos proxies, tamanho do
+envelope, latência e frenagem; não certificam o envelope completo. Visitas são
+marcadas `development`, com `academic_requirement_certified=false`.
+
+Resultados autoritativos em `logs/q2_03_run01/accepted_runs/` e
+`analysis_final/analysis.json`:
+
+| Ensaio | Resultado |
+|---|---|
+| Um alvo | COMPLETED, uma visita de desenvolvimento |
+| Três cores | COMPLETED, três IDs/alvos distintos |
+| Dois alvos da mesma cor | COMPLETED, dois IDs distintos |
+| Desenvolvimento com >=60 s/alvo | COMPLETED; 60,1 / 60,0 / 60,0 s; total 180,1 s; duração lógica 277,05 s |
+| Ausência de alvos | FAILED por timeout; pouso virtual confirmado |
+| Perda durante aproximação/permanência | Recuperação limitada e nova confirmação; permanência reiniciada |
+| Telemetria/comando/energia/identidade | FAILED, sem visita indevida |
+| Tentativa de contar um balão duas vezes | Somente uma visita; busca seguinte termina por timeout |
+| Cancelamento | ABORTED, ação de pouso confirmada |
+| Recuo sem corredor verificado | FAILED, sem recuo autorizado |
+| Balão não selecionado no caminho | FAILED antes de violar a margem conhecida |
+| Cor não alvo / alvo em movimento lento | Discriminação / acompanhamento verificados no modelo controlado |
+| Oficial sem habilitação de teste | Bloqueado em t=0, sem chamada de comando |
+| Oficial com clearance sintético certificado | >=60 s de lógica; geometria real do teste permaneceu ~0,90 m, sem validação R04 |
+
+A análise independente verifica timestamps/novidade/lacunas, telemetria,
+identidade física por referência separada, banda completa, rapidez de hover e
+saturação das referências. Ticks de controle sem imagem nova não ganham tempo.
+Amostras repetidas, inválidas, antigas, perda de identidade/telemetria, colisão ou
+saída da faixa reiniciam a contagem. Clock/época inutilizável termina em FAILED
+após solicitar ação segura, sem inventar confirmação.
+
+Referências normais: até 0,18 m/s, Z 0,12 m/s, aceleração 0,30 m/s² e passos de
+até 0,04 m; yaw até 0,25 rad/s. Frenagem de emergência substitui a referência de
+avanço por posição observada fixa e velocidade feed-forward zero; a dinâmica
+real de frenagem continua a cargo do backend. A planta respondeu com pico de
+~0,203 m/s fora do HOLD, distinto da saturação de referência de 0,18 m/s. Durante
+as permanências completas a rapidez observada respeitou 0,08 m/s. Essa diferença
+é registrada como limitação para validar controle/latência na Q2-04.
+
+Regressão completa: **255 testes (193 anteriores +62 novos)**; resultado e tempo
+em `regression_gate.log`. Há também regressão no ambiente mínimo sem OpenCV.
+Os componentes novos não acrescentam dependências. As 632 evidências anteriores
+são verificadas por SHA256; testes antigos permanecem preservados.
+
+PX4: extensão mínima `VisualPX4Backend` adiciona heading observado com qualidade e
+referência yaw; um hook mantém exatamente o yaw observado no caminho Q1. Os 40
+testes PX4 anteriores passaram. Diagnóstico ROS real somente passivo inicializou
+interfaces, observou ~49,88 Hz, pousado/desarmado, sem eventos de comando; preflight
+segue bloqueado sem GCS. Testes com transporte de memória verificaram heartbeat,
+referências e yaw, incluindo caminho de pixels arquivados até tracking/controle.
+Não são apresentados como voo. Worker de visão e mailbox limitada evitam processar
+imagens sob o lock do heartbeat.
+
+Prontidão: **sem voo nesta etapa**. Q2-04 deverá validar correlação contínua dos
+relógios câmera-simulação/PX4-host, adquirir atitude completa temporalmente
+compatível e integrar callbacks/worker ao executor existente. Roll/pitch ausentes
+não viram zero: somente fixtures cinemáticas explicitamente niveladas usam zero.
+R06 permanece parcial: não há detector geral de paredes/mobiliário; volume,
+corredores de recuo/pouso devem ser previamente verificados, e os defaults não
+assumem espaço livre. Energia desconhecida é registrada como indisponível.
+Perfil oficial permanece bloqueado por seis requisitos de geometria/medição/
+visibilidade/controle/margem; hardware físico não validado. Próximo gate: Q2-04,
+somente mediante nova etapa.

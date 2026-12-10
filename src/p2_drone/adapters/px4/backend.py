@@ -392,6 +392,10 @@ class PX4Backend:
                 position=[float(position.x), float(position.y), float(position.z)],
                 velocity=[float(velocity.x), float(velocity.y), float(velocity.z)],
                 acceleration=[float(acceleration.x), float(acceleration.y), float(acceleration.z)],
-                jerk=[float('nan')] * 3, yaw=float(self.messages['position'].heading),
+                jerk=[float('nan')] * 3, yaw=self._yaw_setpoint(),
                 yawspeed=float('nan'))
         self.heartbeat_times.append(now)
+
+    def _yaw_setpoint(self):
+        """Q1 keeps observed heading; the Q2 specialization may supply bounded yaw."""
+        return float(self.messages['position'].heading)

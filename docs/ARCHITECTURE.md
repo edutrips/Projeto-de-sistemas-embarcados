@@ -26,7 +26,8 @@ OpenCV opcional e observações relativas tipadas, sem missão Q2 ou voo.
 | `cli` | Inspeção, validação, planejamento, simulação e visualização | Implementado; gráfico importado sob demanda |
 | `mission` | FSM Q1, qualidade temporal, permanência, falhas, logs e agendador cinemático | Implementado em MISSION-01 |
 | `estimation` | Estimar posição, velocidade, distância e incerteza | Planejado |
-| `perception` | Aquisição/normalização RGB e saúde do fluxo; ROS opcional isolado | Q2-01 implementada; detecção/classificação continuam futuras |
+| `perception` | Aquisição RGB, HSV e geometria esférica; observações relativas | Q2-01/02 implementadas |
+| `balloon` | Tracking, poses observadas, controle visual e FSM Q2 | Q2-03 implementada e verificada cinemáticamente; voo pendente |
 | `simulation.balloon_scene` | Geração configurável e determinística de mundo/câmera Q2 | Implementado em Q2-01; sem comandos de missão |
 | `validation.q2_reference` | Poses Gazebo e geometria independente, reservadas à avaliação | Implementado em Q2-01; proibido como entrada da percepção/controle |
 | `supervision` | Supervisão operacional futura | Monitor de permanência/falhas Q1 está em `mission.monitor` |
@@ -584,3 +585,162 @@ e [material tf2 da disciplina](https://github.com/SkyRats/psi3442/tree/master/10
 O exemplo ROS 1 foi usado para conferir composição pai/filho, timestamps e
 quaternions; transformações explícitas testadas evitam introduzir ROS 1 ou uma
 árvore TF sem necessidade.
+
+## Q2-03 — tracking e autonomia observada
+
+O pacote `balloon` depende dos contratos core, observações Q2-02, porta de backend,
+relógio e monitores Q1. Não importa cenário, ground truth, ROS ou adaptadores.
+A integração fica na fronteira; somente o simulador e a análise independente
+conhecem posições verdadeiras. Não há SLAM, rede neural ou nova comunicação.
+
+| Componente | Responsabilidade |
+|---|---|
+| `balloon.config` | YAML estrito, perfis e limites; rejeita coordenadas de alvos/campos desconhecidos |
+| `balloon.pose` | Pose observada completa e buffer temporal, transformação FLU/local e inversa |
+| `balloon.tracking` | Associação um-para-um, IDs persistentes, memória de visitados e ambiguidades |
+| `balloon.control` | Proporcional visual com saturação, slew, margem de parada e `VisualReference` |
+| `balloon.fsm` | Busca/seleção/alinhamento/aproximação/permanência/recuo/finalização/falhas |
+| `balloon.integration` | Mailbox de último frame, worker de visão e alinhamento explícito de clocks/poses |
+| `adapters.px4.visual` | Especialização mínima do backend existente: yaw com qualidade e referência de heading |
+| `simulation.balloon_mission` | Sensor sintético/planta Q1, cenários e truth separados da porta observada |
+| `validation.visual_px4_probe` | Transporte exclusivamente em memória e ligação de pixels arquivados às interfaces |
+| `scripts/q2_mission_analyze.py` | Verificações independentes dos registros e gráficos |
+
+### Contratos e referenciais
+
+`VisualPacket` combina `FrameObservations`, timestamp de fonte normalizado,
+`BodyPose` compatível e indicação explícita de mapeamento temporal validado
+(default false). `BodyPose` exige posição, heading, roll e pitch finitos. Atitude
+ausente não é substituída por zero. Somente o caminho cinemático explicitamente
+nivelado atesta roll/pitch zero. O buffer interpola dentro de brackets observados
+com lacuna <=0,10 s; não extrapola. Igualdade numérica admite 1 ns, sem crédito
+adicional de permanência. A época é obrigatória.
+
+O local herdado do PX4 é **North/East/Up**, com heading positivo de North para
+East (clockwise de cima). É uma base de mão esquerda; FLU é de mão direita.
+Em nível e heading h:
+
+```text
+v_local = [cos(h)*vx_body + sin(h)*vy_body,
+           sin(h)*vx_body - cos(h)*vy_body,
+           vz_body]
+p_target_local = p_body_observed + transform(v_target_body)
+```
+
+A forma geral usa atitude FRD→NED observada e as mudanças de base FLU↔FRD e
+NED↔NEU; a inversa é a transposta da transformação ortogonal. Isso não é uma
+rotação física de reflexão: as duas bases possuem handedness diferente.
+Não trocar silenciosamente East/North por convenção ENU. O adaptador continua
+invertendo apenas Z ao publicar NED, como Q1. O heading da referência usa a mesma
+convenção do PX4. A transformação óptico→FLU Q2-02 permanece inalterada.
+
+A translação da câmera é parâmetro injetado do controlador e deve concordar com
+`configs/perception.yaml`; o probe confere essa igualdade. O perfil atual supõe
+câmera frontal com os eixos já validados na Q2-02. Roll/pitch/heading são radianos;
+posição é metro e velocidade m/s. Z representa elevação relativa à pose inicial
+observada, não altura absoluta certificada ao piso. Posição do corpo e montagem
+devem usar o mesmo datum; inclinação e ponto virtual de altura exigem validação
+na integração real.
+
+### Identidade e associação
+
+Cada observação válida é transformada pela pose observada no instante da imagem.
+O tracking filtra qualidade e incerteza totais (imagem+pose+ângulo), usa cor como
+compatibilidade e distância local como custo. Gates e margem de ambiguidade
+consideram incertezas da observação e do histórico. Correspondência exige
+unicidade nos dois sentidos, antes de atualizar qualquer alvo. Uma média
+exponencial e oito posições recentes estabilizam o histórico; não há estimador
+de mapa ou reidentificação complexa. O movimento lento controlado é testado;
+movimentos/deslocamentos além da associação confiável provocam perda/ambiguidade.
+
+IDs `balloon-NNNN` duram toda a missão e diferem de `frame:index` da percepção.
+Estados: candidato, confirmado (>=3 observações), selecionado, perdido,
+visitado, inválido/ambíguo. A memória de visitados não expira. Reencontro compatível
+preserva ID; novo candidato que possa ser um alvo perdido/visitado não ganha nova
+identidade automaticamente. Em ambiguidade a FSM estabiliza e tenta recuperação
+limitada; não avança nem soma permanência. Alvos da mesma cor são distinguidos
+geometricamente; alvos já visitados continuam obstáculos conhecidos.
+
+### FSM, controle e temporização
+
+```text
+IDLE → PREFLIGHT → TAKEOFF → SEARCH → SELECT_TARGET → ALIGN → APPROACH
+ → HOLD → RETREAT → NEXT_TARGET → SEARCH ... → LAND → COMPLETED
+ALIGN/APPROACH/HOLD → RECOVER → ALIGN
+falha → ABORT → FAILED; cancelamento → ABORT → ABORTED
+```
+
+Busca inicial gira yaw sem translação exploratória; limites de tempo, rotação,
+volume, altitude e deslocamento são configurados. Escolha é determinística por
+distância observada, qualidade, ordem de cores e ID. A aproximação só começa após
+alinhamento estável e confirmação da identidade. Controle proporcional usa erro
+de clearance, desalinhamento angular e vertical da câmera. Gera posição local,
+velocidade feed-forward, aceleração nominal e heading em `VisualReference`.
+Referências normais têm saturação de velocidade/aceleração/yaw e horizonte/step
+limitados. Posição, velocidade e referência não são intercambiadas.
+
+O limite inferior inteiro da incerteza participa da margem de avanço, com
+velocidade observada, velocidade comandada, latência/horizonte e distância de
+parada. Recuo é um estado separado, com heading fixado, distância observada e
+corredor explicitamente verificado. O segmento de referência verifica volume e
+afasta-se de todos os balões conhecidos não selecionados, inclusive cores não
+alvo/visitados/perdidos, usando envelope esférico conservador de 0,60 m e margem.
+Não existe detector geral de obstáculos: percepção ausente não significa espaço
+livre. `SafetyContext` inicia com volume/corredores **não verificados** e bloqueia
+progressão até sua verificação em cenário controlado.
+
+`ContinuousHover` e `TelemetryGuard` são os da Q1. A condição exige identidade
+selecionada, frame novo/válido/atual, banda completa de incerteza autorizada,
+alinhamento, rapidez <=0,08 m/s, telemetria válida e ausência de colisão observada.
+Imagem a 10 Hz e controle a 20 Hz no laboratório: ticks sem frame novo não somam
+tempo; recebimento explicitamente repetido invalida/reinicia. Lacunas acima de
+0,20 s, dados inválidos, mudança de identidade, banda/rapidez violada, perda de
+telemetria ou colisão reiniciam o intervalo. O tempo é diferença entre timestamps
+de imagens novas no relógio da planta, não contagem de frames nem parede.
+
+Frenagem de emergência congela posição observada e zera o feed-forward, sem
+repetir referência de avanço. Sob perda de telemetria usa explicitamente a
+**última pose válida** como referência fixa; não preenche sensores ausentes.
+A frenagem física permanece limitada pelo backend; não se afirma parada
+instantânea nem slew normal em comandos de emergência. A inércia/margem deverá
+ser medida no PX4. Saturação de referência não certifica resposta da planta:
+pico observado ~0,203 m/s para referência limitada a 0,18 m/s fora do HOLD.
+
+Visita só é registrada após permanência completa e recuo confirmado. No perfil
+de desenvolvimento nunca é uma neutralização oficial. Finalização usa
+`request_safe_interrupt('q2_final_landing')`, caminho existente de pouso virtual/
+AUTO_LAND e confirmação de pouso+desarme, com contato atual e vz pré-contato
+<=0,15 m/s. Sucesso exige quantidade concluída e evidências finais; cancelamento
+e falha permanecem distintos. Clock/época inutilizável gera falha explícita com
+confirmação inconclusiva, sem loop ilimitado ou sucesso presumido.
+
+### Perfis, supervisão e integração
+
+Desenvolvimento: clearance proxy alvo 0,90 m, intervalo autorizado [0,65;1,15] m,
+limite de avanço 0,55 m. Aproximadamente 1,39 m câmera-centro alinhado, com ~100 px
+de silhueta e amplo campo de visão; referência Q2-02 a 0,45 m ainda era visível e
+a 0,35 m foi recortada. A margem é maior que discrepância de proxy observada
+(~0,124 m), erro monocular local e orçamento de latência/frenagem; continua
+hipótese de engenharia, sem garantia do envelope completo.
+
+Oficial: `0 < clearance <=0,05 m`, >=60 s, banda inteira compatível e flag de
+certificação. Execução é bloqueada antes de qualquer conexão/comando, exceto
+fixture explicitamente cinemática de lógica. Nenhum parâmetro YAML desbloqueia
+voo oficial. Seis validações pendem: envelope completo, referência independente,
+incerteza curta, visibilidade, controle/latência e margem contra contato. Na
+fixture o valor de clearance é artificial: a geometria verdadeira permanece
+~0,90 m. O relatório não o apresenta como R04 validado.
+
+`ObservationInbox` guarda apenas o último frame, contando descartes. `DetectorWorker`
+processa fora do lock do heartbeat; fila é limitada a um job, erros são explícitos
+e ausência de saída causa freshness/recovery. `ImageClockMapping` exige validade
+externa e expira; não infere offset de timestamps de recepção. Um offset fixo
+câmera-simulação/PX4-host não é válido sob pausa/rate change. Q2-04 deverá validar
+continuamente a correlação e alimentar `PoseBuffer` com atitude completa.
+
+O heartbeat/executor são os existentes em `RosTransport` a 20 Hz. A extensão
+`VisualPX4Backend` publica heading desejado somente em ACTIVE; fora dessa fase
+mantém heading observado. O hook padrão no backend Q1 mantém comportamento
+anterior. Autorização SITL, prestream, ACKs, watchdogs, reset do estimador e pouso
+continuam no backend existente, sem alteração de firmware/failsafe. A câmera
+não deve executar OpenCV no callback/timer do heartbeat.
