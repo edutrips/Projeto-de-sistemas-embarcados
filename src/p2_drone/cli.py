@@ -52,9 +52,19 @@ def main(argv: list[str] | None = None) -> int:
     simulate.add_argument("--config", required=True, help="perfil nominal da trajetória em YAML")
     simulate.add_argument("--sim-config", required=True, help="parâmetros do simulador em YAML")
     simulate.add_argument("--output", help="exportar amostras da simulação para CSV")
+    visualize = commands.add_parser("visualize", help="visualizar plano ou reproduzir resultados")
+    source = visualize.add_mutually_exclusive_group(required=True)
+    source.add_argument("--config", help="perfil da trajetória a simular")
+    source.add_argument("--input", help="CSV exportado por plan ou simulate")
+    visualize.add_argument("--sim-config", help="configuração do simulador (obrigatória com --config)")
+    visualize.add_argument("--speed", type=float, choices=(0.5, 1.0, 2.0, 5.0, 10.0, 20.0), default=5.0,
+                            help="velocidade inicial: 0.5, 1, 2, 5, 10 ou 20 (padrão 5)")
+    visualize.add_argument("--save-figure", help="salvar PNG estático sem abrir janela")
     args = parser.parse_args(argv)
     if args.command == "diagnose":
         return diagnose()
+    if args.command == "visualize":
+        return _visualize(args)
     try:
         from p2_drone.core.config import ConfigError, load_square_config
     except ImportError as exc:
@@ -211,6 +221,44 @@ def _write_simulation_csv(path: str, run) -> None:
                 "ground_contact": frame.ground_contact.value,
                 "seed": run.seed, "perturbations_enabled": str(run.perturbations_enabled).lower(),
             })
+
+
+def _visualize(args) -> int:
+    from p2_drone.visualization import (
+        PlaybackController, VisualizationError, data_from_run, load_csv,
+        save_figure, show_player,
+    )
+
+    try:
+        if args.input:
+            if args.sim_config:
+                raise VisualizationError("--sim-config não deve ser usado junto com --input")
+            data = load_csv(args.input)
+        else:
+            if not args.sim_config:
+                raise VisualizationError("--sim-config é obrigatório quando --config é usado")
+            from p2_drone.core.config import load_square_config
+            from p2_drone.simulation import load_simulation_config, run_simulation
+            from p2_drone.trajectory import generate_square_trajectory
+
+            profile = load_square_config(args.config)
+            sim_config = load_simulation_config(args.sim_config)
+            run = run_simulation(
+                generate_square_trajectory(profile), sim_config,
+                profile_id=profile.profile, profile_type=profile.profile_type,
+            )
+            data = data_from_run(run)
+        controller = PlaybackController(data, speed=args.speed)
+        print(f"Perfil: {data.profile_id} ({data.profile_type}); duração lógica: {data.duration_s:g} s")
+        if args.save_figure:
+            save_figure(data, args.save_figure)
+            print(f"Figura salva: {args.save_figure}")
+            return 0
+        show_player(data, controller)
+        return 0
+    except (OSError, ValueError) as exc:
+        print(f"Falha na visualização: {exc}", file=sys.stderr)
+        return 2
 
 
 if __name__ == "__main__":

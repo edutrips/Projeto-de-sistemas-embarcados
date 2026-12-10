@@ -238,7 +238,7 @@ Os arquivos do projeto não são removidos por esse comando.
 - [Docker Compose](https://docs.docker.com/compose/)
 - [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/install-guide.html)
 
-## 13. Núcleo Python — CORE-01, SIM-01A e SIM-01B (10/12/2026)
+## 13. Núcleo Python — CORE-01, SIM-01A, SIM-01B e SIM-01C (10/12/2026)
 
 O pacote `p2-drone` acrescenta contratos independentes de hardware, configuração
 validada da Questão 1, relógios injetáveis, backend de teste inerte e CLI.
@@ -260,10 +260,16 @@ python -m unittest discover -s tests/unit -v
 ```
 
 Python mínimo: 3.10; validado com 3.12.3. Única dependência de execução: PyYAML.
-Para o procedimento offline utilizado nesta entrega, veja o manual.
+Matplotlib é opcional; instale-o no venv somente para visualização:
+`python -m pip install -e '.[visualization]'`. Para o procedimento offline
+utilizado nesta entrega, veja o manual.
 `plan` gera referências matemáticas nominais; `simulate` acompanha a trajetória
 com um modelo cinemático simplificado e acelerado, sem depender de Docker, ROS 2
 ou Gazebo. `monitor`, `replay` e `run` continuam planejados.
+
+`visualize` abre uma interface Matplotlib para o resultado SIM-01B ou reproduz
+um CSV de `plan`/`simulate`; com `--save-figure`, exporta PNG em modo sem janela.
+O relógio de reprodução altera apenas a apresentação dos registros existentes.
 
 O perfil configura 1,80 m de altura, arestas de 1,50 m, quatro permanências
 contínuas de 60 s e retorno a A sem segunda permanência obrigatória.
@@ -295,4 +301,18 @@ todos os passos internos. A execução oficial é somente simulação e não con
 
 Os limites de `configs/simulation.yaml` são ilustrativos e exclusivos do modelo
 cinemático, não aprovados para voo. O simulador não modela aerodinâmica, atitude,
-motores ou o DJI Mini 4 Pro. SIM-01C (visualização) é o próximo gate.
+motores ou o DJI Mini 4 Pro.
+
+Visualização e exportação estática:
+
+```bash
+p2-drone visualize --config configs/square_dev.yaml --sim-config configs/simulation.yaml
+p2-drone visualize --config configs/square.yaml --sim-config configs/simulation.yaml --speed 10
+p2-drone visualize --input /tmp/simulation_dev.csv
+p2-drone visualize --input /tmp/simulation_dev.csv --save-figure /tmp/simulation.png
+```
+
+Controles de reprodução: iniciar/pausar, reiniciar, deslizar até um timestamp e
+escolher 0.5x, 1x, 2x, 5x, 10x ou 20x (padrão 5x). Referência, estado verdadeiro
+simulado e observação têm cores/estilos distintos; estado verdadeiro não é
+telemetria real. Campos ausentes no CSV são mostrados como indisponíveis.

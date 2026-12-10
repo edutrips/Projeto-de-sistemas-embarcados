@@ -1,4 +1,4 @@
-# Diagnóstico — CORE-01 / SIM-01B
+# Diagnóstico — CORE-01 / SIM-01B / SIM-01C
 
 Comece com `.venv/bin/p2-drone diagnose`. A saída identifica o interpretador,
 ambiente virtual, pacote instalado, PyYAML e backend. Ela não testa conectividade
@@ -43,6 +43,23 @@ Contato `impact` ou `resting_constraint` informa apenas a aplicação da restri�
 matemática do plano z=0; não é evidência de pouso físico seguro. Erros de YAML
 aparecem como `Falha na simulação` com status 2; confira campos obrigatórios,
 valores finitos e limites compatíveis com as condições iniciais.
+
+## Visualização SIM-01C
+
+| Sintoma | Investigação |
+|---|---|
+| `Matplotlib não está funcional` | Instale `.venv/bin/python -m pip install -e '.[visualization]'` no venv |
+| `backend ... não oferece janela gráfica` | Sessão pode não ter display; use `--save-figure arquivo.png` |
+| CSV rejeitado | Confira cabeçalho único, timestamps finitos e estritamente crescentes, e identidade de perfil consistente |
+| Séries/erros ausentes no gráfico | O CSV não contém esses campos; a interface deixa o dado indisponível em vez de preencher com zero |
+| `--config` exige sim config | Passe `--sim-config configs/simulation.yaml`; para logs existentes use `--input arquivo.csv` |
+| Imagem não é criada | Verifique permissão/diretório do destino e extensão; saída é PNG |
+
+Reproduza em modo sem janela com `--save-figure`; os testes validam o cabeçalho
+PNG e importação preguiçosa do Matplotlib. Para janela interativa, use um backend
+como TkAgg/QtAgg e uma sessão gráfica ativa. A velocidade escala apenas o
+relógio de apresentação; se precisar depurar valores, compare timestamps do CSV
+e os painéis de série temporal.
 
 Execute separadamente os arquivos `test_types.py`, `test_config.py`,
 `test_clock_backend.py` e `test_cli.py`, conforme o manual. Tipos e relógio não

@@ -22,7 +22,7 @@ comprovada. A infraestrutura Gazebo/PX4 existente simula um X500, não o DJI Min
 | CORE-01 | Concluída: contratos, configuração estrita, relógio, backend mock e CLI; relatório local registra 48 testes aprovados |
 | SIM-01A | Concluída: gerador quintico, amostragem e CLI `plan`; 66 testes anteriores preservados |
 | SIM-01B | Concluída: seguidor cinemático, execução acelerada, perturbações, métricas, CSV, perfis dev/oficial e documentação |
-| SIM-01C | Próximo gate: reprodução/visualização de registros, ainda não iniciada |
+| SIM-01C | Implementada: playback imutável, GUI Matplotlib opcional, CSV SIM-01A/B e exportação PNG headless; smoke de janela não disponível nesta sessão |
 | Missão / voo real | Pendente: máquina de estados, supervisão, integração, critérios aprovados e evidência física |
 
 ## SIM-01B — parâmetros e resultados observados
@@ -55,8 +55,8 @@ Teste completo:
 .venv/bin/python -m unittest discover -s tests/unit -v
 ```
 
-Resultado final: 79 testes passaram, 0 falharam, incluindo os 66 testes
-anteriores. Critérios numéricos estão em
+SIM-01C: suíte completa com 87 testes aprovados e zero falhas, incluindo os 79
+testes do baseline SIM-01B. Critérios numéricos estão em
 `docs/TEST_PLAN.md`; perfis reproduzíveis e CSV no manual. Reproduza os perfis:
 
 ```bash
@@ -68,9 +68,20 @@ anteriores. Critérios numéricos estão em
 
 O pacote Python funciona sem iniciar Docker/ROS 2/Gazebo. `plan` produz apenas
 referência matemática; `simulate` executa um modelo cinemático simplificado.
-Não há aerodinâmica, atitude, modelo de motores, adaptador físico, máquina de
-estados, monitor dos pairados ou GUI. O contato simulado com o solo não é prova
-de pouso. A funcionalidade de visualização fica para SIM-01C.
+`visualize` exibe trajetória 3D/XY e diagnósticos, controla apresentação temporal
+ou salva PNG. O playback não modifica os dados nem reproduz a dinâmica. Não há
+aerodinâmica, atitude, modelo de motores, adaptador físico, máquina de estados ou
+monitor dos pairados. Contato simulado com o solo não prova pouso.
+
+SIM-01C foi testada em modo headless, incluindo PNG gerado pelo backend Agg, e
+ambos os perfis passaram pela CLI com exportação estática. A tentativa de abrir
+a janela caiu para backend `Agg`, sem interface interativa utilizável nesta
+sessão; a inspeção manual dos controles permanece pendente. Testes automatizados
+não exigem janela.
+
+A extra `.[visualization]` está instalada somente em `.venv` (Matplotlib 3.11.2
+e kiwisolver 1.5.1); nenhum pacote global foi alterado. O módulo gráfico continua
+opcional para instalação limpa e os comandos anteriores não o importam.
 
 Estratégia prevista; as branches abaixo serão criadas pelo usuário conforme a
 necessidade, sem criação automática por este trabalho:
@@ -90,7 +101,7 @@ precisam de verificação. Preservar `AGENTS.md`.
 
 ## Pendências e próximos passos
 
-- SIM-01C: reprodução visual de CSV/log sem recalcular o relógio lógico.
+- Próximo gate: MISSION-01A, conforme solicitação futura; não iniciar nesta etapa.
 - Implementar depois máquina de estados e supervisão, usando somente telemetria
   observada para decisões; verificar intervalos contínuos, lacunas e falhas.
 - Definir, aprovar e congelar limites antes de qualquer integração física.

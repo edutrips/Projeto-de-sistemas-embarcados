@@ -13,7 +13,7 @@ demonstrado pelos testes Python desta etapa.
 | CORE-01 | Instalação, CLI, tipos, configuração, relógio e contrato | Pacote instalado em venv, comandos funcionais, 48 testes aprovados, infraestrutura preservada | Executada; ver `CORE_01_REPORT.md` |
 | SIM-01A | Gerador matemático de trajetória | Geometria, continuidade quintica, amostragem, duração/distância nominais e CSV | Implementada; suíte completa atual com 66 testes aprovados |
 | SIM-01B | Simulador cinemático offline | Dois perfis, timestamps, limites, métricas ground truth, telemetria separada, perturbações com seed e CSV | Implementada; testes unitários e simulações completas |
-| SIM-01C | Visualização e reprodução | Reproduzir registros em velocidade ajustável sem alterar relógio lógico nem trajetória | Próximo gate |
+| SIM-01C | Visualização e reprodução | Gráficos 3D/XY e diagnósticos; navegação e controles; CSV; PNG Agg; dados imutáveis | Implementada; 87 testes completos passaram; janela manual pendente (backend Agg nesta sessão) |
 | Simulação com falhas | Ruído, atraso, lacunas, posição/velocidade ausentes, falhas de comando | Contagem reiniciada e transições de falha verificadas; sementes e parâmetros registrados | Planejada |
 | Gazebo / PX4 | Adaptador, eixos, capacidades e confirmações | Validar conversões, temporização, erro de trajetória e pouso em simulação; distinguir X500 de Mini 4 Pro | Planejada para a aplicação Python |
 | Integração sem voo | Ponte Android e telemetria do conjunto disponível | Compatibilidade documentada, comandos indisponíveis explícitos, desconexão/timeout e intervenção manual verificados | Planejada |
@@ -39,6 +39,7 @@ física. Os 60 s reais e os 60 s de relógio manual devem permanecer identificad
 | `test_cli.py` | Entrypoint instalado, ajuda, diagnóstico, configuração, códigos de erro, comandos futuros rejeitados e independência |
 | `test_trajectory.py` | Geometria, ordem e rota inversa, permanências nominais, distância, duração, derivadas nas extremidades, continuidade, amostragem e entradas inválidas |
 | `test_simulation.py` | Perfis, configuração, condições iniciais, integração, saturações, solo, limites, reprodutibilidade, perturbações, isolamento truth/observed, métricas e timestamps |
+| `test_visualization.py` | Leitura CSV SIM-01A/B, dados indisponíveis, timestamps, seek, limites, pausa, reinício, velocidades, preservação e PNG sem janela |
 
 SIM-01A acrescenta também casos de duração e frequência ao `test_config.py`,
 e casos de `plan`, override da frequência e exportação CSV ao `test_cli.py`.
@@ -57,6 +58,14 @@ verdadeiros registrados. Não há limiar de RMSE inventado para aprovar a missã
 os erros reportados são observações quantitativas da simulação, não critério de
 voo. Máximos de rapidez/aceleração percorrem os passos internos, enquanto erros
 e RMSE usam os timestamps registrados.
+
+SIM-01C testa relógio de apresentação determinístico via `advance(elapsed_wall)`:
+tempo novo = min(fim, tempo atual + elapsed × velocidade); velocidades permitidas
+são exatamente 0.5, 1, 2, 5, 10 e 20. Seek fora de `[0, duração]` é rejeitado;
+pausa conserva o instante, reinício zera e chegada ao fim pausa. Interpolação é
+somente para o marcador visual entre amostras, sem editar o registro. Teste PNG
+usa Agg e não exige janela. Teste de CLI valida perfil oficial e desenvolvimento.
+Inspeção manual de controles na janela gráfica é separada da suíte automatizada.
 
 O teste de independência importa todos os módulos, bloqueia imports das
 integrações (`rclpy`, `ros2`, `gazebo`, `gz`, `docker`, `dji`, `px4_msgs`) e

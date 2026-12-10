@@ -53,6 +53,8 @@ venv isolado com `pip --no-index --find-links CAMINHO`. Os testes não usam rede
 | `p2-drone validate-config --config ARQUIVO` | Validação de esquema, geometria, unidades e parâmetros |
 | `p2-drone plan --config ARQUIVO [--frequency HZ] [--output CSV]` | Gerar e resumir segmentos e exportar referências amostradas |
 | `p2-drone simulate --config PERFIL --sim-config SIM [--output CSV]` | Acompanhar referência no simulador cinemático offline |
+| `p2-drone visualize --config PERFIL --sim-config SIM [--speed N] [--save-figure PNG]` | Simular e visualizar, ou exportar imagem estática |
+| `p2-drone visualize --input CSV [--speed N] [--save-figure PNG]` | Reproduzir registro existente |
 
 Código de saída 0 indica diagnóstico executado, configuração válida ou plano
 calculado/exportado; código 2 indica argumento, arquivo, configuração, plano
@@ -61,8 +63,8 @@ ou dependência inválidos. O diagnóstico
 Nenhum comando arma aeronaves, inicia voo ou emite comandos a hardware.
 
 `plan` gera referências nominais analíticas em memória/CSV; não executa voo.
-`simulate` executa um modelo cinemático simplificado e acelerado. `monitor`,
-`replay` e `run` estão planejados e não implementados. A máquina de estados, o
+`simulate` executa um modelo cinemático simplificado e acelerado; `visualize`
+mostra e reproduz sem mudar os resultados. `monitor`, `replay` e `run` estão planejados e não implementados. A máquina de estados, o
 monitor de permanência e os adaptadores reais seguem pendentes.
 
 ## Configuração da Questão 1
@@ -140,6 +142,50 @@ evidência de pouso seguro. Simulação cinemática, plano matemático, Gazebo/P
 (X500) e voo real são níveis diferentes de evidência. A suíte completa é
 executada por `.venv/bin/python -m unittest discover -s tests/unit -v`.
 
+## Visualização e reprodução SIM-01C
+
+Matplotlib é opcional e não é importado pelos comandos `diagnose`, `plan`,
+`simulate` ou `validate-config`. Instale a extra no ambiente virtual:
+
+```bash
+.venv/bin/python -m pip install -e '.[visualization]'
+```
+
+Para simular e abrir a interface ou selecionar um perfil:
+
+```bash
+.venv/bin/p2-drone visualize --config configs/square_dev.yaml --sim-config configs/simulation.yaml
+.venv/bin/p2-drone visualize --config configs/square.yaml --sim-config configs/simulation.yaml --speed 10
+```
+
+Os controles iniciam/pausam, reiniciam, permitem navegar pelo slider temporal e
+selecionar 0.5x, 1x, 2x, 5x, 10x ou 20x (padrão 5x). A velocidade afeta somente
+o relógio de apresentação. Os timestamps, amostras e métricas da simulação não
+são recalculados ou modificados. Posição, velocidade e erros recebem um cursor
+de tempo sincronizado. A janela separa em cores/estilos referência nominal,
+estado verdadeiro do simulador e posição observada; o ground truth não representa
+telemetria real do DJI.
+
+Para reproduzir um CSV já exportado ou gerar imagem sem display:
+
+```bash
+.venv/bin/p2-drone visualize --input /tmp/simulation_dev.csv
+.venv/bin/p2-drone visualize --input /tmp/simulation_dev.csv --speed 2
+.venv/bin/p2-drone visualize --input /tmp/simulation_dev.csv --save-figure /tmp/simulation.png
+```
+
+CSV do SIM-01B preserva seu perfil e timestamp. CSV nominal do SIM-01A também é
+aceito: referência disponível é desenhada e estado/erros ausentes aparecem como
+indisponíveis, sem substituição por zero. Métricas agregadas são mostradas quando
+o dado vem diretamente da execução SIM-01B; o CSV não contém agregados, então a
+interface identifica essa ausência. O PNG usa o backend não interativo Agg e
+não abre janela.
+
+A inspeção manual da janela requer backend interativo e display gráfico. Em
+sessão sem display, use `--save-figure`; controles e relógio ainda são testados
+sem janela pela suíte `unittest`. Essa visualização é ferramenta de depuração,
+não evidência de segurança, telemetria física ou cumprimento da missão.
+
 ## Testes seletivos e inspeção
 
 ```bash
@@ -148,6 +194,7 @@ executada por `.venv/bin/python -m unittest discover -s tests/unit -v`.
 .venv/bin/python -m unittest discover -s tests/unit -p test_clock_backend.py -v
 .venv/bin/python -m unittest discover -s tests/unit -p test_cli.py -v
 .venv/bin/python -m unittest discover -s tests/unit -p test_trajectory.py -v
+.venv/bin/python -m unittest discover -s tests/unit -p test_visualization.py -v
 git diff --cached --check
 git diff --check
 git diff --stat

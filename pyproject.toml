@@ -10,6 +10,9 @@ readme = "README.md"
 requires-python = ">=3.10"
 dependencies = ["PyYAML>=6.0,<7"]
 
+[project.optional-dependencies]
+visualization = ["matplotlib>=3.9,<4"]
+
 [project.scripts]
 p2-drone = "p2_drone.cli:main"
 

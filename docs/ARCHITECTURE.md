@@ -17,18 +17,21 @@ aeronave continuam fora do escopo.
 | `simulation.config` | Limites, condições iniciais e perturbações do simulador | Implementado em SIM-01B |
 | `simulation.model` | Seguidor P baseado em telemetria e planta cinemática limitada | Implementado em SIM-01B; modelo simplificado |
 | `simulation.runner` | Relógio manual, amostragem, observações e métricas | Implementado em SIM-01B; não executa missão supervisionada |
+| `visualization.playback` | Leitura de CSV imutável, timestamps e relógio de apresentação | Implementado em SIM-01C; sem imports gráficos |
+| `visualization.plotting` | Figura 3D/XY, diagnósticos, janela e exportação estática | Implementado em SIM-01C; Matplotlib opcional |
 | `adapters.mock` | Conexão em memória, telemetria indisponível e erros explícitos | Implementado |
-| `cli` | Inspeção, validação, planejamento e simulação offline | Implementado |
+| `cli` | Inspeção, validação, planejamento, simulação e visualização | Implementado; gráfico importado sob demanda |
 | `mission` | Sequência de estados e seleção de objetivos | Planejado |
 | `estimation` | Estimar posição, velocidade, distância e incerteza | Planejado |
 | `perception` | Detecção, classificação e identidade de balões | Planejado |
 | `supervision` | Prontidão operacional, continuidade do pairado, limites e falhas | Planejado |
 | `telemetry` | Registro, correlação temporal e exportação de evidências | Planejado |
-| `visualization` | Monitoramento e reprodução | Planejado |
+| `visualization` | Replay temporal imutável e renderização de registros | Implementado em SIM-01C |
 
 Os demais diretórios planejados não foram criados: evitam-se módulos vazios e
-dependências sem uso. O núcleo usa apenas a biblioteca padrão, exceto `core.config`, que usa
-PyYAML. A CLI carrega o parser YAML apenas ao validar configurações.
+dependências sem uso. O núcleo usa a biblioteca padrão, exceto `core.config`, que
+usa PyYAML; Matplotlib é um extra opcional carregado apenas pela visualização.
+Os comandos não gráficos não importam o stack de visualização.
 
 ```mermaid
 flowchart TD
@@ -43,6 +46,10 @@ flowchart TD
     CLI --> SIM
     SIM --> TEL[Telemetria observada]
     SIM --> MET[Métricas ground truth e CSV]
+    CLI --> VIS[Visualize]
+    VIS --> PLAYER[Relógio de apresentação e cursor]
+    PLAYER --> PLOT[Matplotlib opcional]
+    VIS --> CSV[CSV SIM-01A / SIM-01B]
     TRAJ --> CFG
     TRAJ --> TYPES[Tipos fundamentais]
     PX4[Adaptador PX4 futuro] -.-> PORT
@@ -53,6 +60,28 @@ flowchart TD
 
 Setas contínuas representam dependências implementadas; tracejadas representam
 integrações planejadas. A infraestrutura existente permanece independente do pacote.
+
+## Reprodução SIM-01C
+
+`visualization.playback` converte `SimulationRun` ou carrega CSV sem editar,
+reamostrar ou recalcular a trajetória. O leitor aceita o CSV detalhado do SIM-01B
+e o CSV nominal do SIM-01A; campos que o arquivo não fornece permanecem
+explicitamente indisponíveis. Timestamps devem ser finitos, não negativos e
+estritamente crescentes. Mistura de identificadores de perfil é rejeitada.
+
+`PlaybackController` mantém estado de apresentação mutável separado do registro
+imutável. Sua navegação usa busca binária em timestamps pré-calculados e
+interpolação apenas para posicionar o marcador entre amostras; não altera nem
+insere valores nos dados originais. `advance()` escala o tempo de parede pela
+velocidade escolhida e para no fim. A simulação não é reexecutada por quadro.
+
+`visualization.plotting` importa Matplotlib somente quando se cria uma figura.
+O modo interativo usa widgets do Matplotlib e o modo `--save-figure` força Agg.
+`pyproject.toml` declara o extra `visualization`, mantendo instalação e comandos
+anteriores livres da dependência gráfica. Os gráficos exibem nominal, ground
+truth do simulador e posição observada em estilos separados; CSV sem uma série
+não inventa valores. A visualização não transforma ground truth em telemetria
+DJI, e não altera a SIM-01B.
 
 ## Referencial, unidades e disponibilidade
 

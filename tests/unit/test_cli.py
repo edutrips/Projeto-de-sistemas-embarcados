@@ -22,6 +22,7 @@ class CliTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn('diagnose', result.stdout)
         self.assertIn('monitor, replay, run', result.stdout)
+        self.assertIn('visualize', result.stdout)
 
     def test_diagnose(self):
         result = self.run_cli('diagnose')
@@ -93,6 +94,38 @@ class CliTests(unittest.TestCase):
         self.assertIn("Falha na simulação", result.stderr)
         self.assertNotIn("Traceback", result.stderr)
 
+    def test_visualize_csv_static_export_and_profile_metadata(self):
+        with tempfile.TemporaryDirectory() as directory:
+            input_path = Path(directory) / "run.csv"
+            output_path = Path(directory) / "figure.png"
+            input_path.write_text(
+                "profile_id,profile_type,timestamp_s,segment_id,reference_x_m,reference_y_m,reference_z_m,true_x_m,true_y_m,true_z_m\n"
+                "P1-dev-01,development,0,hover_A,0,0,1.8,0,0,1.8\n"
+                "P1-dev-01,development,1,move_AB,1,0,1.8,.9,0,1.8\n",
+                encoding="utf-8",
+            )
+            result = self.run_cli("visualize", "--input", str(input_path), "--speed", "10",
+                                  "--save-figure", str(output_path))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("P1-dev-01 (development)", result.stdout)
+            self.assertEqual(output_path.read_bytes()[:8], b"\x89PNG\r\n\x1a\n")
+
+    def test_visualize_both_profiles_headless(self):
+        for profile, expected_type in (("square_dev", "development"), ("square", "official")):
+            with self.subTest(profile=profile), tempfile.TemporaryDirectory() as directory:
+                output = Path(directory) / "view.png"
+                result = self.run_cli(
+                    "visualize", "--config", str(ROOT / f"configs/{profile}.yaml"),
+                    "--sim-config", str(ROOT / "configs/simulation.yaml"),
+                    "--save-figure", str(output),
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(expected_type, result.stdout)
+                self.assertTrue(output.is_file())
+        result = self.run_cli("visualize", "--config", str(ROOT / "configs/square_dev.yaml"))
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("--sim-config é obrigatório", result.stderr)
+
     def test_plan_and_csv_export(self):
         with tempfile.TemporaryDirectory() as output_directory:
             output = Path(output_directory) / 'trajectory.csv'
@@ -140,6 +173,7 @@ for module in pkgutil.walk_packages(p2_drone.__path__, p2_drone.__name__ + '.'):
 from p2_drone.cli import main
 assert main(['diagnose']) == 0
 assert main(['validate-config', '--config', sys.argv[1]]) == 0
+assert 'matplotlib' not in sys.modules
 '''
         with tempfile.TemporaryDirectory() as cwd:
             result = subprocess.run([sys.executable, '-I', '-c', script, str(ROOT / 'configs/square.yaml')],
