@@ -27,6 +27,7 @@ comprovada. A infraestrutura Gazebo/PX4 existente simula um X500, não o DJI Min
 | PX4-01 | Adaptador ROS 2/Offboard implementado; smoke SITL concluído com pouso e desarmamento; percurso quadrado completo pendente |
 | PX4-02A | PASS: versão final validada em smoke e quadrado de desenvolvimento executado no Gazebo, com quatro permanências válidas, retorno, pouso e desarmamento |
 | PX4-02B | PASS: perfil oficial executado no Gazebo, quatro intervalos >=60 s e total >=240 s, retorno, pouso e desarme confirmados |
+| DJI-01A | PARTIAL: ambiente Android local e sample oficial V5.21.0 compilado sem alterações; APK ARM64 assinado verificado; instalação, App Key, registro e conexão física pendentes |
 | Voo real | Pendente: integração, critérios aprovados e evidência física |
 
 ## SIM-01B — parâmetros e resultados observados
@@ -417,3 +418,45 @@ comando a hardware real, commit ou push. `git diff --check` passou.
 **PX4-02B = PASS** pelo perfil oficial completo efetivamente executado no Gazebo,
 com as limitações geométricas e temporais acima. Próximo gate **DJI-01**, não
 iniciado. Validação em SITL não equivale a demonstração física no DJI.
+
+## DJI-01A — ambiente Android e sample oficial (10/12/2026)
+
+**DJI_01A_VERDICT = PARTIAL.** Branch `feature/dji-adapter`, HEAD
+`7bc68fd1055d87dce7602b62a7164155dbd0cfd5`, sem commit/push nesta etapa.
+Fonte oficial V5.21.0 fixada no commit
+`0910427c9e36ee2c8bbfaea59ce087e009b9741d`, exportada sem Git aninhado.
+Os 3.006 arquivos originais foram preservados, sem patch de aplicativo.
+Compatibilidade documental Mini 4 Pro/RC-N2 conferida; identificação física pendente.
+
+Instalados somente JDK Temurin 17.0.21.1+2 e ferramentas Android de linha de
+comando: SDK 35 r2, Build Tools 34.0.0, Command-line Tools 17.0, ADB 37.0.3.
+Wrapper 8.12, AGP 8.7.0, Kotlin 2.1.0; minSdk 24 e targetSdk 35.
+Sem Android Studio, emulador, NDK ou CMake. Java global preservado, sem sudo,
+limpeza de disco ou execução do Gazebo.
+
+`./gradlew --no-daemon --console=plain --max-workers=2 :sample:assembleDebug`
+terminou em **BUILD SUCCESSFUL**, 4 min 58 s, 59 tarefas executadas. Package
+`com.dji.sampleV5.aircraft`, versão 1.0 (1), ABI exclusivamente arm64-v8a,
+64 bibliotecas nativas; assinatura APK v2 conferida por apksigner.
+O aviso de símbolos nativos não removidos não impediu o empacotamento.
+
+APK: `android/upstream/SampleCode-V5/android-sdk-v5-sample/build/outputs/apk/debug/sample-debug.apk`.
+Tamanho: **235.247.335 bytes**. SHA-256:
+`0e3e31ba7336608cc63c3da919668df3da7e9071516dd50acc21164601144acc`.
+O build usa placeholder da App Key e o keystore público do sample; compilação
+não implica registro. Nenhum celular foi encontrado em `adb devices -l`.
+Instalação, abertura, permissões, registro, controle, aeronave e telemetria
+não foram verificados fisicamente. Não houve comando de voo real nem
+habilitação de Virtual Stick.
+
+Regressão no host: **156 testes aprovados**, 20,664 s. Nenhuma alteração em
+Python, PX4, FSM, configurações de missão ou evidências anteriores.
+Novas evidências: `logs/dji_01a_run01/` (setup.log, build_original.log,
+apk_metadata.json, upstream_verification.json, sdk_packages.txt, regression.log
+ e relatório final). Antes: aproximadamente 19G livres; após o build: cerca de
+14G em df -h. Valores em bytes e limites da leitura inicial no relatório.
+
+[DJI_INTEGRATION.md](DJI_INTEGRATION.md) documenta reprodução, chave privada,
+instalação sem voo, caminhos reais das APIs e limites de coordenadas, altura,
+localização indoor e proteção de obstáculos em Virtual Stick. Próximo gate:
+**DJI-01B**, condicionado à App Key e validação física pendentes da DJI-01A.

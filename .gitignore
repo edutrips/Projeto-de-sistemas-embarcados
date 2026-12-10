@@ -30,6 +30,16 @@ core.*
 dist/
 .pytest_cache/
 
+# Android: ferramentas, fonte oficial obtida por commit e dados locais
+android/upstream/
+android/local/
+**/.gradle/
+**/local.properties
+*.apk
+*.aab
+*.jks
+*.keystore
+
 # Editores / sistema operacional
 .vscode/
 .idea/

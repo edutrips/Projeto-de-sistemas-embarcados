@@ -1,0 +1,29 @@
+{
+  "repository": "https://github.com/dji-sdk/Mobile-SDK-Android-V5",
+  "tag": "V5.21.0",
+  "commit": "0910427c9e36ee2c8bbfaea59ce087e009b9741d",
+  "sdk": "5.21.0",
+  "project": "SampleCode-V5/android-sdk-v5-as",
+  "module": ":sample",
+  "application_id": "com.dji.sampleV5.aircraft",
+  "gradle": "8.12",
+  "agp": "8.7.0",
+  "kotlin": "2.1.0",
+  "compile_sdk": 35,
+  "target_sdk": 35,
+  "min_sdk": 24,
+  "build_tools": "34.0.0",
+  "commandline_tools": "17.0",
+  "commandline_url": "https://dl.google.com/android/repository/commandlinetools-linux-12700392_latest.zip",
+  "commandline_sha1": "da3424ea38b72d85258174a76aa286b7d4e0b700",
+  "jdk": {
+    "checksum": "0b0ac5eab6db6abaec68c9913bcddb31321e5da411c45073d520d9c125e6f7b4",
+    "checksum_link": "https://github.com/adoptium/temurin17-binaries/releases/download/jdk-17.0.21.1%2B2/OpenJDK17U-jdk_x64_linux_hotspot_17.0.21.1_2.tar.gz.sha256.txt",
+    "download_count": 1832286,
+    "link": "https://github.com/adoptium/temurin17-binaries/releases/download/jdk-17.0.21.1%2B2/OpenJDK17U-jdk_x64_linux_hotspot_17.0.21.1_2.tar.gz",
+    "metadata_link": "https://github.com/adoptium/temurin17-binaries/releases/download/jdk-17.0.21.1%2B2/OpenJDK17U-jdk_x64_linux_hotspot_17.0.21.1_2.tar.gz.json",
+    "name": "OpenJDK17U-jdk_x64_linux_hotspot_17.0.21.1_2.tar.gz",
+    "signature_link": "https://github.com/adoptium/temurin17-binaries/releases/download/jdk-17.0.21.1%2B2/OpenJDK17U-jdk_x64_linux_hotspot_17.0.21.1_2.tar.gz.sig",
+    "size": 193630735
+  }
+}

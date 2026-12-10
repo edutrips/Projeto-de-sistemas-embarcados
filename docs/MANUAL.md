@@ -487,3 +487,73 @@ zero resets, falhas ou amostras inválidas. DDS 50.000152 Hz e registro
 FSM 10.000000 Hz são métricas distintas. Retorno, pouso e
 desarmamento confirmados. Regressão: 156/156 host e 40/40 no container ROS.
 Perfil oficial/tolerâncias preservados. Próximo gate DJI-01 não iniciado.
+
+## DJI-01A — sample Android oficial, sem voo
+
+A base fixada é DJI MSDK V5.21.0, commit
+`0910427c9e36ee2c8bbfaea59ce087e009b9741d`. Detalhes, licença, App Key e mapa
+de APIs em [DJI_INTEGRATION.md](DJI_INTEGRATION.md).
+
+Comandos efetivamente utilizados nesta sessão, a partir da raiz:
+
+```bash
+# Clone em área temporária; não se cria repositório Git aninhado no projeto.
+git clone --depth 1 --branch V5.21.0 https://github.com/dji-sdk/Mobile-SDK-Android-V5.git /tmp/p2-dji-msdk-v5-5.21.0
+mkdir -p android/upstream
+git -C /tmp/p2-dji-msdk-v5-5.21.0 archive HEAD SampleCode-V5 LICENSE.txt README_EN.md | tar -x -C android/upstream
+mkdir -p logs/dji_01a_run01
+yes | scripts/android/setup.sh > logs/dji_01a_run01/setup.log 2>&1
+scripts/android/build_sample.sh > logs/dji_01a_run01/build_original.log 2>&1
+source scripts/android/env.sh
+adb devices -l
+lsusb
+python3 scripts/android/inspect_apk.py logs/dji_01a_run01/apk_metadata.json
+sdkmanager --sdk_root="$ANDROID_HOME" --list_installed > logs/dji_01a_run01/sdk_packages.txt
+.venv/bin/python -m unittest discover -s tests/unit -v > logs/dji_01a_run01/regression.log 2>&1
+```
+
+O diretório de evidências já existe: **em nova execução usar outro nome**;
+não sobrescrever esses logs. O inspect_apk.py recusa sobrescrever o JSON.
+Resultado: build original aprovado, 235.247.335 bytes, package
+`com.dji.sampleV5.aircraft`, Android >=24, target35, ARM64; assinatura v2
+verificada. Regressão: 156 testes aprovados. Sem aparelho conectado,
+instalação/abertura/registro/conexão física não foram executados: PARTIAL.
+
+Para reproduzir em outro computador, `scripts/android/fetch_sample.sh`
+substitui clone/exportação manual; recusa sobrescrever uma fonte existente.
+`setup.sh` usa instalação local em `$HOME/.local/share/p2-android`, sem sudo
+ou alteração permanente do Java. Ler/aceitar as licenças apresentadas ao
+reproduzir. Não instalar Android Studio, emulador ou NDK sem nova necessidade.
+
+Ações futuras do operador, ainda **não executadas** nesta etapa:
+
+```bash
+# Criar Mobile SDK / Android no portal, package com.dji.sampleV5.aircraft.
+# Executar em terminal local: entrada oculta, fora do Git; não enviar no chat.
+python3 scripts/android/configure_key.py
+scripts/android/build_sample.sh
+source scripts/android/env.sh
+adb devices -l
+# Definir DEVICE_SERIAL a partir do resultado, autorizar USB no aparelho.
+adb -s "$DEVICE_SERIAL" shell getprop ro.build.version.sdk
+adb -s "$DEVICE_SERIAL" shell getprop ro.product.cpu.abilist
+adb -s "$DEVICE_SERIAL" install -r android/upstream/SampleCode-V5/android-sdk-v5-sample/build/outputs/apk/debug/sample-debug.apk
+adb -s "$DEVICE_SERIAL" shell am start -n com.dji.sampleV5.aircraft/dji.sampleV5.aircraft.DJIAircraftMainActivity
+```
+
+Conferir permissões na tela e registro via rede. APK com chave deve permanecer
+privado; nunca publicar chave, dump do manifest ou APK indiscriminadamente.
+Com supervisão do operador e motores desligados, conectar celular ao controle,
+confirmar a etiqueta física RC-N2, produto Mini 4 Pro e telemetria.
+Não habilitar Virtual Stick, decolar, pousar, atualizar firmware ou alterar
+proteções. A DJI-01B não foi iniciada; o simulador permanece fora desta etapa.
+
+Verificação adicional efetivamente executada (resultado 0):
+
+```bash
+"$ANDROID_HOME/build-tools/34.0.0/zipalign" -c -p 4 android/upstream/SampleCode-V5/android-sdk-v5-sample/build/outputs/apk/debug/sample-debug.apk
+```
+
+Relatório completo: `logs/dji_01a_run01/report.json` e `report.txt`.
+A inspeção da assinatura é feita pelo inspect_apk.py com apksigner verify;
+o manifest completo é mantido apenas em memória para não registrar App Key.
