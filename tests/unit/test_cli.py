@@ -110,6 +110,35 @@ class CliTests(unittest.TestCase):
             self.assertIn("P1-dev-01 (development)", result.stdout)
             self.assertEqual(output_path.read_bytes()[:8], b"\x89PNG\r\n\x1a\n")
 
+    def test_mission_profiles_export_and_exit_codes(self):
+        import json
+        for profile, dwell in (('square_dev', 5), ('square', 60)):
+            with self.subTest(profile=profile), tempfile.TemporaryDirectory() as directory:
+                output = Path(directory) / 'logs' / 'mission.csv'
+                result = self.run_cli('mission', '--backend', 'mock',
+                    '--config', str(ROOT / f'configs/{profile}.yaml'),
+                    '--sim-config', str(ROOT / 'configs/simulation.yaml'),
+                    '--mission-config', str(ROOT / 'configs/mission.yaml'), '--output', str(output))
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn('Resultado da missão: COMPLETED', result.stdout)
+                summary = json.loads(Path(str(output) + '.summary.json').read_text())
+                self.assertTrue(all(duration >= dwell for _, duration in summary['hovers']))
+                self.assertTrue(summary['landing_confirmed'])
+                self.assertTrue(Path(str(output) + '.truth.csv').is_file())
+                self.assertTrue(Path(str(output) + '.events.csv').is_file())
+
+    def test_mission_cancel_and_unavailable_backends(self):
+        arguments = ('--config', str(ROOT / 'configs/square_dev.yaml'),
+                     '--sim-config', str(ROOT / 'configs/simulation.yaml'))
+        result = self.run_cli('mission', '--backend', 'mock', *arguments, '--cancel-after', '14')
+        self.assertEqual(result.returncode, 130, result.stderr)
+        self.assertIn('ABORTED', result.stdout)
+        result = self.run_cli('mission', '--backend', 'px4', *arguments)
+        self.assertEqual(result.returncode, 2)
+        result = self.run_cli('mission', '--backend', 'mock', *arguments, '--cancel-after', '-1')
+        self.assertEqual(result.returncode, 2)
+        self.assertNotIn('Traceback', result.stderr)
+
     def test_visualize_both_profiles_headless(self):
         for profile, expected_type in (("square_dev", "development"), ("square", "official")):
             with self.subTest(profile=profile), tempfile.TemporaryDirectory() as directory:

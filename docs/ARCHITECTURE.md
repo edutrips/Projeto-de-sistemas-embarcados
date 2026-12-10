@@ -2,8 +2,8 @@
 
 Fundação implementada para os dois projetos da PSI3442. Inclui contratos,
 relógios, configuração da Questão 1, backend inerte, gerador matemático,
-simulador cinemático offline e CLI. A execução da missão e o controle de
-aeronave continuam fora do escopo.
+simulador cinemático incremental, FSM Q1 e CLI. A missão foi validada somente
+no backend cinemático local; integração com aeronave continua pendente.
 
 ## Responsabilidades e dependências
 
@@ -21,11 +21,11 @@ aeronave continuam fora do escopo.
 | `visualization.plotting` | Figura 3D/XY, diagnósticos, janela e exportação estática | Implementado em SIM-01C; Matplotlib opcional |
 | `adapters.mock` | Conexão em memória, telemetria indisponível e erros explícitos | Implementado |
 | `cli` | Inspeção, validação, planejamento, simulação e visualização | Implementado; gráfico importado sob demanda |
-| `mission` | Sequência de estados e seleção de objetivos | Planejado |
+| `mission` | FSM Q1, qualidade temporal, permanência, falhas, logs e agendador cinemático | Implementado em MISSION-01 |
 | `estimation` | Estimar posição, velocidade, distância e incerteza | Planejado |
 | `perception` | Detecção, classificação e identidade de balões | Planejado |
-| `supervision` | Prontidão operacional, continuidade do pairado, limites e falhas | Planejado |
-| `telemetry` | Registro, correlação temporal e exportação de evidências | Planejado |
+| `supervision` | Supervisão operacional futura | Monitor de permanência/falhas Q1 está em `mission.monitor` |
+| `telemetry` | Transporte/correlação genérica de evidências | Planejado; registros Q1 implementados em `mission.runner` |
 | `visualization` | Replay temporal imutável e renderização de registros | Implementado em SIM-01C |
 
 Os demais diretórios planejados não foram criados: evitam-se módulos vazios e
@@ -39,9 +39,12 @@ flowchart TD
     CLI --> MOCK[MockBackend implementado]
     MOCK --> PORT[DroneBackend e tipos implementados]
     MOCK --> CLOCK[Clock implementado]
-    M[Missão e supervisão futuras] -.-> PORT
-    M -.-> CLOCK
-    M -.-> CFG
+    M[FSM Q1 implementada] --> PORT
+    M --> CLOCK
+    M --> CFG
+    CLI --> M
+    M --> KB[Backend cinemático incremental]
+    KB --> SIM
     SIM[Simulação cinemática SIM-01B] --> TRAJ[Gerador matemático SIM-01A]
     CLI --> SIM
     SIM --> TEL[Telemetria observada]
@@ -132,11 +135,11 @@ Ele não abre sockets, processos externos ou dispositivos e não simula moviment
 timestamps de domínios diferentes sem sincronização explícita.
 
 `MonotonicClock` usa o relógio monotônico do host. `ManualClock.advance()` avança
-apenas o relógio de teste. `MissionTimer` mede duração desde sua construção,
-rejeitando mudança de época ou retrocesso. Ele não confirma permanência contínua:
-o futuro monitor precisará verificar cada amostra, lacunas e limites, reiniciando
-a contagem quando necessário. Um futuro relógio de simulação implementará `Clock`;
-reiniciar o simulador deverá criar nova época e novo temporizador. Timestamps
+o tempo lógico dos testes e do simulador. `MissionTimer` mede duração desde sua
+construção, rejeitando mudança de época ou retrocesso. A permanência contínua é
+verificada por `mission.monitor.ContinuousHover` e `TelemetryGuard`, usando cada
+amostra, lacunas e limites. Reiniciar o simulador exige reiniciar temporizadores
+e declarar uma nova época. Timestamps
 monotônicos de execuções diferentes não devem ser comparados sem identificação.
 
 ## Configuração e ligação ao SysML
@@ -202,5 +205,80 @@ materializada é limitada a 10 milhões de amostras para evitar exaustão de mem
 O SysML local `Projeto1_SysML/Projeto1_VooQuadrado.sysml` é uma referência
 preliminar preservada. Suas classes Kotlin propostas não foram traduzidas
 automaticamente nem atualizadas. A divisão Python mantém os conceitos de
-estado local, adaptador e tempo; missão, controle, supervisão e registro ainda
-precisam de implementação e atualização explícita da alocação no modelo.
+estado local, adaptador e tempo; a alocação da FSM e dos registros Python
+implementados em MISSION-01 ainda precisa de atualização explícita no SysML.
+
+
+## Missão Q1 — FSM MISSION-01
+
+`mission.controller.MissionController` depende de `MissionBackend`, `Clock` e
+configurações existentes; não importa o modelo cinemático, ROS 2 ou ground truth.
+O agendador `mission.runner` conecta esse controlador ao `simulation.backend`.
+A planta reutiliza `KinematicModel` e o gerador de observações da SIM-01B. A única
+extensão ao resultado de integração é a velocidade vertical pré-contato opcional,
+medida antes da restrição z=0 zerar vz. `plan`, `simulate` e `visualize` mantêm
+seus caminhos e contratos. `core.types.MissionState` legado não foi alterado;
+a FSM Q1 usa `MissionPhase`, com os estados específicos desta missão.
+
+```text
+IDLE -> PREFLIGHT -> TAKEOFF -> HOVER A -> TRANSIT B -> HOVER B
+ -> TRANSIT C -> HOVER C -> TRANSIT D -> HOVER D -> RETURN A
+ -> LANDING -> COMPLETED
+qualquer fase ativa -> ABORTING -> ABORTED (operador, ação confirmada)
+                             -> FAILED (falha ou ação inconclusiva)
+```
+
+Preflight exige geometria/configuração válida, capacidades, prontidão, origem
+observada compatível, estado GROUNDED e referenciais conhecidos. Cada movimento
+usa `TrajectorySegment.evaluate` quintico e tempo relativo à entrada na fase.
+Após a duração nominal, mantém o destino; só avança com erros XY/Z e rapidez 3D
+dentro dos limites. HOVER considera posição/velocidade válidas, atuais e novas;
+começa no primeiro timestamp válido, reinicia em violações, repetição/invalidade
+ou lacuna acima do máximo. Não interpola evidência entre amostras. O primeiro
+intervalo após uma lacuna começa na nova amostra, sem crédito retroativo.
+
+Landing requer retorno confirmado, quatro permanências, telemetria estabilizada
+na origem, GROUNDED e status fresco de pouso/contato ocorrido após o início da
+fase. Exige vz pré-contato disponível com módulo <= limite. Ausência de evidência
+termina como falha/inconclusiva por timeout; vz artificialmente zerada no solo
+não comprova suavidade. O sensor de contato cinemático é ideal e explicitamente
+identificado; não presume sensor ou segurança do DJI.
+
+Telemetria inválida, atrasada ou repetida interrompe a contagem imediatamente.
+Até 2 s de indisponibilidade (padrão), a FSM mantém/reenvia a última referência
+apropriada sem progredir; depois solicita interrupção segura. Regresso de tempo
+ou troca de domínio aborta imediatamente. Aborto interrompe a progressão,
+solicita a ação do backend uma única vez e aguarda confirmação por até 60 s.
+`ACCEPTED` nunca confirma execução. `ABORTED` confirma a ação de interrupção,
+sem implicar conclusão ou pouso da missão. Falha de backend também tem espera
+limitada de confirmação. Fases terminais não emitem referências novas.
+
+## Contrato para PX4-01A
+
+O adaptador futuro implementará `mission.interfaces.MissionBackend`, extensão
+mínima de `core.interfaces.DroneBackend`. A FSM será reutilizada sem importar
+ROS; o adaptador e seu agendador deverão prover:
+
+| Interface | Contrato exigido |
+|---|---|
+| `Clock.now()` | Tempo monotônico do consumidor, mesma época dos timestamps normalizados; acompanhar `/clock`/pausas no SITL e reportar reinícios |
+| `read_telemetry()` | `Telemetry`: posição XYZ local com Z para cima/solo zero; velocidade XYZ, qualidade por campo, conexão, FlightState, source_timestamp e received_at; ausente é None |
+| `capabilities()` | TELEMETRY, POSITION_MEASUREMENT, VELOCITY_MEASUREMENT, POSITION_TARGET, TAKEOFF, LAND e SAFE_INTERRUPT, somente se funcionais |
+| `check_readiness()` | Pré-condições efetivas de localização, referencial, enlace e disponibilidade de controle; motivos explícitos |
+| `connect()/disconnect()` | Resultados explícitos; converter falhas de transporte em resultado ou exceção operacional |
+| `request_takeoff(altitude_m)` | Pedido correlacionado; ACK não substitui chegada observada |
+| `send_reference(TrajectorySample)` | Referência XYZ, velocidade e aceleração no tempo normalizado; IDs/fase do segmento, SI, Z positivo para cima; a 10 Hz no padrão; mapear ao controle suportado |
+| `request_movement(PositionTarget)` | Alvo de posição legado quando suportado; não substitui streaming com feed-forward |
+| `request_land()` | Solicitar pouso pelo mecanismo disponível; não reportar COMPLETED só por ACK |
+| `request_safe_interrupt(reason)` | Interrupção proporcional ao PX4/SITL e confirmação subsequente; não presumir que executou |
+| `mission_status()` | `BackendStatus` com timestamp fresco, `local_z_up`, `ground_plane_z0`, pousado/contato, instante do contato, vz pré-contato e confirmação da ação segura; None quando indisponível; origem da evidência identificada |
+
+O agendador deve chamar `tick()` a pelo menos 10 Hz no padrão, manter streaming
+com a cadência realmente exigida pelo PX4 e converter ENU/NED no adaptador. O
+controle de referências, ACKs assíncronos e status devem ser atualizados sem
+bloquear a FSM. Erros de comandos, telemetria >0,25 s, regressão de tempo,
+timeouts e interrupção do operador devem seguir os testes deste marco. Não
+expor `diagnostic_state()` à FSM: esse método existe só na avaliação cinemática.
+Sem evidência confiável de contato/vz pré-contato, a versão atual não pode
+concluir pouso; resolver aquisição/correlação no PX4 antes de declarar resultado.
+Não há adaptador PX4 ou backend físico implementado nesta etapa.

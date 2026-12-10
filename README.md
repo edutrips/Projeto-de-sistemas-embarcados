@@ -238,12 +238,13 @@ Os arquivos do projeto não são removidos por esse comando.
 - [Docker Compose](https://docs.docker.com/compose/)
 - [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/install-guide.html)
 
-## 13. Núcleo Python — CORE-01, SIM-01A, SIM-01B e SIM-01C (10/12/2026)
+## 13. Núcleo Python — CORE-01, SIM-01 e MISSION-01 (10/12/2026)
 
 O pacote `p2-drone` acrescenta contratos independentes de hardware, configuração
 validada da Questão 1, relógios injetáveis, backend de teste inerte e CLI.
-Inclui também trajetória matemática e um simulador cinemático offline. Não
-implementa missão supervisionada, controle físico ou simulação aerodinâmica.
+Inclui trajetória matemática, simulador cinemático, visualização e FSM da missão
+Q1 em malha fechada. A validação atual é exclusivamente cinemática; integração
+PX4 e demonstração física continuam pendentes.
 As instruções Docker acima permanecem aplicáveis à infraestrutura PX4 existente.
 
 Instalação e execução na raiz do repositório, sem iniciar Docker ou ROS 2:
@@ -316,3 +317,32 @@ Controles de reprodução: iniciar/pausar, reiniciar, deslizar até um timestamp
 escolher 0.5x, 1x, 2x, 5x, 10x ou 20x (padrão 5x). Referência, estado verdadeiro
 simulado e observação têm cores/estilos distintos; estado verdadeiro não é
 telemetria real. Campos ausentes no CSV são mostrados como indisponíveis.
+
+
+## 14. Missão Q1 em malha fechada — MISSION-01
+
+A FSM decide a partir de telemetria observada, confirma cada chegada, verifica
+quatro permanências contínuas por amostragem, retorna sem nova espera em A e
+exige evidência de contato/pouso com velocidade pré-contato. A CLI `mission`
+usa o backend cinemático incremental local; o nome `mock` nessa CLI não altera
+nem habilita o `MockBackend` inerte de `diagnose`.
+
+```bash
+.venv/bin/p2-drone mission --backend mock --config configs/square_dev.yaml --sim-config configs/simulation.yaml --output logs/mission_dev.csv
+.venv/bin/p2-drone mission --backend mock --config configs/square.yaml --sim-config configs/simulation.yaml --output logs/mission_official.csv
+```
+
+`--mission-config configs/mission.yaml` permite ajustar timeouts e cadência.
+`--cancel-after 14` solicita aborto em tempo lógico; Ctrl+C também solicita a
+interrupção suportada pelo backend. Retornos: 0 concluída, 1 falha/inconclusiva,
+2 erro de entrada, 130 interrupção confirmada. Não há `sleep` para permanência.
+O CSV principal contém observações; arquivos `.events.csv`, `.truth.csv` e
+`.summary.json` contêm eventos, avaliação independente e parâmetros/resumo.
+Os diretórios de saída são criados quando necessário.
+
+No ensaio registrado, dev/oficial completaram em 110,5/330,6 s lógicos. Tempos de
+planejamento não aprovam transições e a duração não é forçada a 110/330 s.
+Continuidade é evidência discreta a 10 Hz, com lacuna máxima de 0,25 s. Os
+limites continuam propostas de engenharia sem aprovação docente; esse resultado
+não aprova Q1 no Gazebo nem no equipamento real. Ver manual e arquitetura para
+reprodução e contrato do próximo adaptador PX4-01A.

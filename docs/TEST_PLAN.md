@@ -14,7 +14,8 @@ demonstrado pelos testes Python desta etapa.
 | SIM-01A | Gerador matemático de trajetória | Geometria, continuidade quintica, amostragem, duração/distância nominais e CSV | Implementada; suíte completa atual com 66 testes aprovados |
 | SIM-01B | Simulador cinemático offline | Dois perfis, timestamps, limites, métricas ground truth, telemetria separada, perturbações com seed e CSV | Implementada; testes unitários e simulações completas |
 | SIM-01C | Visualização e reprodução | Gráficos 3D/XY e diagnósticos; navegação e controles; CSV; PNG Agg; dados imutáveis | Implementada; 87 testes completos passaram; janela manual pendente (backend Agg nesta sessão) |
-| Simulação com falhas | Ruído, atraso, lacunas, posição/velocidade ausentes, falhas de comando | Contagem reiniciada e transições de falha verificadas; sementes e parâmetros registrados | Planejada |
+| MISSION-01 | FSM Q1 e falhas essenciais no backend cinemático | Quatro permanências observadas, retorno/pouso, timeout/aborto e logs separados | Implementada; resultados e testes registrados no PROJECT_STATUS |
+| Falhas de integração | Transporte, enlace real e protocolos PX4/DJI | Correlacionar ACK, latência e estados no adaptador | Próxima integração, sem evidência física |
 | Gazebo / PX4 | Adaptador, eixos, capacidades e confirmações | Validar conversões, temporização, erro de trajetória e pouso em simulação; distinguir X500 de Mini 4 Pro | Planejada para a aplicação Python |
 | Integração sem voo | Ponte Android e telemetria do conjunto disponível | Compatibilidade documentada, comandos indisponíveis explícitos, desconexão/timeout e intervenção manual verificados | Planejada |
 | Equipamento real P1 | Altura, quadrado, pairado, retorno e pouso | Limites aprovados previamente, registros e confirmação de pouso; supervisão local | Planejada |
@@ -25,7 +26,7 @@ Antes do voo real, congelar perfil e registrar aprovação docente dos
 limites, ponto geométrico e método de medição. Simulação não substitui demonstração
 física. Os 60 s reais e os 60 s de relógio manual devem permanecer identificados.
 
-## Testes automatizados CORE-01, SIM-01A e SIM-01B
+## Testes automatizados CORE-01, SIM-01 e MISSION-01
 
 ```bash
 .venv/bin/python -m unittest discover -s tests/unit -v
@@ -40,6 +41,7 @@ física. Os 60 s reais e os 60 s de relógio manual devem permanecer identificad
 | `test_trajectory.py` | Geometria, ordem e rota inversa, permanências nominais, distância, duração, derivadas nas extremidades, continuidade, amostragem e entradas inválidas |
 | `test_simulation.py` | Perfis, configuração, condições iniciais, integração, saturações, solo, limites, reprodutibilidade, perturbações, isolamento truth/observed, métricas e timestamps |
 | `test_visualization.py` | Leitura CSV SIM-01A/B, dados indisponíveis, timestamps, seek, limites, pausa, reinício, velocidades, preservação e PNG sem janela |
+| `test_mission.py` | Missões dev/oficial, sequência, quatro intervalos, resets por posição/velocidade/tempo, falhas de telemetria/backend, timeout, aborto, contato e separação observada/truth |
 
 SIM-01A acrescenta também casos de duração e frequência ao `test_config.py`,
 e casos de `plan`, override da frequência e exportação CSV ao `test_cli.py`.
@@ -78,20 +80,58 @@ Não há espera de 60 s, acesso à rede ou hardware nos testes.
 
 | Requisito | Função / elemento SysML | Código CORE-01 | Teste / evidência atual | Pendência |
 |---|---|---|---|---|
-| P01 | PerfilDeMissao / decolarA | `SquareConfig.altitude_m`, `Position3D`, `request_takeoff` | `test_reference_config`, operações não suportadas | Decolagem e medição real |
-| P02 | PerfilDeMissao / ControleTrajetoria | `SquareConfig.vertices`, `route`, `PositionTarget` | Vértices, sentido e geometria validados | Controle e erro de trajetória |
-| P03 | MonitorPermanencia / CicloDaPermanencia | `dwell_s`, `repeat_dwell_on_return`, `MissionTimer` | 60 s determinísticos e regra do retorno | Monitor contínuo e sequência de missão |
-| P04 | CicloQuadrado / pousar | `FlightState`, `request_land`, `CommandResult` | Estado desconhecido e resultado explícito | Pouso confirmado e toque medido |
-| P05 | DentroDoPairado / Supervisor | `VerificationConfig`, `Measurement`, `FaultEvent` | Limites coerentes e qualidade validados | Aprovação, supervisão e séries temporais |
-| P06 | Registrador / modelo e evidências | `Timestamp`, interfaces e documentação | Relatório CORE-01 e testes | Atualizar alocação SysML, logs e demonstração |
+| P01 | PerfilDeMissao / decolarA | `SquareConfig`, `MissionController` TAKEOFF, `request_takeoff` | Chegada observada e timeout no teste cinemático | Integração PX4 e medição real |
+| P02 | PerfilDeMissao / ControleTrajetoria | `SquareConfig.vertices`, `TrajectorySegment`, FSM TRANSIT/RETURN | Malha fechada cinemática e destino inalcançável | Integração e voo real |
+| P03 | MonitorPermanencia / CicloDaPermanencia | `ContinuousHover`, `TelemetryGuard`, `MissionController` | Quatro intervalos de 60 s lógicos; resets e sem nova espera em A | Verificação física com tempo real |
+| P04 | CicloQuadrado / pousar | FSM LANDING, `BackendStatus`, `ModelStep.precontact_vertical_velocity_mps` | Contato virtual e pré-contato; ausência de evidência não completa | Sensor/confirmacão PX4 e pouso real |
+| P05 | DentroDoPairado / Supervisor | `VerificationConfig`, `TelemetryGuard`, `ContinuousHover` | Limites preservados; velocidade 3D, qualidade, resets e logs | Aprovação docente e validação física |
+| P06 | Registrador / modelo e evidências | `mission.runner.write_mission_csv`, eventos e resumo JSON | Logs cinemáticos observados/eventos/truth separados | Atualizar SysML e produzir evidência real |
 | R01, R07, R09 | Configuração, falhas e reprodutibilidade P2 | Base de tipos, relógios, instalação e erros | Testes fundamentais reutilizáveis | Esquema P2 e tratamento operacional |
 | R02–R06, R08 | Percepção, distância, restrições e interface P2 | Nenhum algoritmo implementado | Sem evidência nesta etapa | Implementação e validação futuras |
 
-Nas etapas futuras, evidenciar reinício da contagem por posição, altura,
-rapidez, invalidade, lacunas e troca de vértice; evento de conclusão deve ocorrer
-uma vez por visita. Na Questão 2, testar alvo único, múltiplos alvos, cores
+MISSION-01 já verifica reinício por posição, altura, rapidez, invalidade,
+repetição e lacunas; completa uma vez por visita em testes cinemáticos. Na
+Questão 2 ainda será necessário testar alvo único, múltiplos alvos, cores
 incorretas, ausência de alvos, oclusão, iluminação, obstáculos, perda de
 detecção/enlace e tempo excedido. A faixa de distância do enunciado deverá usar
 superfície do balão e envelope externo do drone, com incerteza e referência
 independente; o algoritmo não deve receber verdade de referência reservada à
 avaliação. Esses testes estão somente planejados.
+
+
+## Critérios MISSION-01 e rastreabilidade Q1
+
+Enunciado DOCX local consultado nesta etapa: P01/P02 fixam origem e geometria;
+P03 exige quatro intervalos contínuos e dispensa segunda espera em A; P04 requer
+pouso confirmado; P05 proíbe ampliar tolerâncias retrospectivamente; P06 distingue
+tempo simulado e físico e exige evidência real. Nenhum documento acadêmico foi
+modificado. Este marco verifica apenas execução cinemática.
+
+Critérios definidos antes dos ensaios: XY <=0,10 m (norma euclidiana), |erro Z|
+<=0,08 m, rapidez 3D <=0,10 m/s; touchdown |vz pré-contato| <=0,15 m/s.
+Amostras devem ser novas, válidas, atuais (idade <=0,25 s), de domínio normalizado
+conhecido; lacunas >0,25 s reiniciam a contagem. Valores geométricos e limites
+não recebem relaxamento. A comparação temporal da lacuna usa `1e-9` s apenas
+para arredondamento binário; permanências só completam com duração calculada
+>=5/60 s, sem crédito da amostra anterior à primeira válida.
+
+| Evidência/teste | Critério |
+|---|---|
+| Missões dev/oficial completas | COMPLETED, quatro visitas na ordem, cada duração >=5/60 s, retorno e pouso confirmados |
+| Sequência de estados | PREFLIGHT, TAKEOFF, quatro HOVER, três TRANSIT, RETURN, LANDING, COMPLETED; sem HOVER no retorno |
+| Destino inalcançável | Tempo nominal não aprova chegada; mantém destino e termina por timeout |
+| Posição/altura/rapidez fora do limite | Reinicia intervalo imediatamente; começa novo intervalo na próxima amostra válida |
+| Lacuna, invalidade ou repetição | Não acumula intervalo não observado; interrupção temporária pode recuperar; persistente termina |
+| Timestamp regressivo ou futuro | Aborta, sem avanço nominal |
+| Cancelamento | Solicita interrupção, aguarda confirmação; ABORTED somente com ACK de execução; pouso não presumido |
+| Pouso sem evidência pré-contato | FAILED/inconclusivo por timeout, nunca COMPLETED |
+| Contato acima de 0,15 m/s | FAILED; usar a velocidade anterior ao clamp, ainda que vz posterior seja zero |
+| Falha de leitura/planta ou comando rejeitado | Falha explícita e aborto com limite de confirmação |
+| Timeouts | Preflight, decolagem, trânsito/retorno, permanência, pouso, aborto e global configuráveis |
+| Ground truth deslocado da observação | Decisão segue observação: truth no alvo não comprova chegada |
+| Reprodutibilidade | Mesma configuração/seed produz amostras/eventos/verdade iguais; tempo de processamento excluído |
+| CSV e CLI | Códigos 0/1/2/130 coerentes; logs observados/eventos/truth separados e JSON com parâmetros |
+
+Os testes verificam continuidade discreta; não observam movimentos entre amostras.
+Falhas reais de enlace, confirmação PX4 e segurança física aguardam integração.
+A janela da SIM-01C permanece sem validação manual e não foi alterada.

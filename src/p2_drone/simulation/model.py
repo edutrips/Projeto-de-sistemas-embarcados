@@ -52,6 +52,7 @@ class ModelStep:
     state: KinematicState
     applied_acceleration: Acceleration3D
     ground_contact: GroundContact
+    precontact_vertical_velocity_mps: float | None = None
 
 
 class KinematicModel:
@@ -177,8 +178,10 @@ class KinematicModel:
         next_y = old_position.y + (current.y + next_velocity.y) * step / 2
         unconstrained_z = old_position.z + (current.z + next_velocity.z) * step / 2
         contact = GroundContact.NONE
+        precontact_velocity = None
         next_z = unconstrained_z
         if unconstrained_z < 0 or (unconstrained_z == 0 and next_velocity.z < 0):
+            precontact_velocity = next_velocity.z
             next_z = 0.0
             next_velocity = Velocity3D(next_velocity.x, next_velocity.y, 0.0)
             contact = (GroundContact.IMPACT if old_position.z > 0
@@ -192,4 +195,4 @@ class KinematicModel:
             # aceleração limitada aplicada antes da restrição do plano do solo.
             acceleration=applied,
         )
-        return ModelStep(next_state, applied, contact)
+        return ModelStep(next_state, applied, contact, precontact_velocity)

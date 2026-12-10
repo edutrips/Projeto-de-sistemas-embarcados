@@ -52,6 +52,13 @@ def main(argv: list[str] | None = None) -> int:
     simulate.add_argument("--config", required=True, help="perfil nominal da trajetória em YAML")
     simulate.add_argument("--sim-config", required=True, help="parâmetros do simulador em YAML")
     simulate.add_argument("--output", help="exportar amostras da simulação para CSV")
+    mission = commands.add_parser("mission", help="executar a FSM Q1 em malha fechada cinemática")
+    mission.add_argument("--backend", required=True, choices=("mock",), help="mock = backend cinemático incremental local")
+    mission.add_argument("--config", required=True)
+    mission.add_argument("--sim-config", required=True)
+    mission.add_argument("--mission-config", help="timeouts e cadência; padrão configs/mission.yaml equivalente embutido")
+    mission.add_argument("--output", help="CSV observado, eventos e ground truth separado")
+    mission.add_argument("--cancel-after", type=float, help="cancelar após N segundos lógicos")
     visualize = commands.add_parser("visualize", help="visualizar plano ou reproduzir resultados")
     source = visualize.add_mutually_exclusive_group(required=True)
     source.add_argument("--config", help="perfil da trajetória a simular")
@@ -65,6 +72,8 @@ def main(argv: list[str] | None = None) -> int:
         return diagnose()
     if args.command == "visualize":
         return _visualize(args)
+    if args.command == "mission":
+        return _mission(args)
     try:
         from p2_drone.core.config import ConfigError, load_square_config
     except ImportError as exc:
@@ -119,6 +128,42 @@ def main(argv: list[str] | None = None) -> int:
     print(f"Permanência contínua: {config.dwell_s:g} s em A/B/C/D; sem segunda espera obrigatória em A")
     print("Limites de verificação: propostas de engenharia, sem aprovação docente comprovada")
     return 0
+
+
+def _mission(args) -> int:
+    try:
+        from p2_drone.core.config import load_square_config
+        from p2_drone.simulation import load_simulation_config
+        from p2_drone.mission.config import MissionConfig, load_mission_config
+        from p2_drone.mission.runner import run_kinematic_mission, write_mission_csv
+        config = load_mission_config(args.mission_config) if args.mission_config else MissionConfig()
+        run = run_kinematic_mission(load_square_config(args.config),
+            load_simulation_config(args.sim_config), config, cancel_after_s=args.cancel_after)
+        if args.output:
+            write_mission_csv(args.output, run)
+    except (OSError, ValueError, ImportError) as exc:
+        print(f"Falha na missão: {exc}", file=sys.stderr)
+        return 2
+    print(f"Resultado da missão: {run.result} (evidência exclusivamente cinemática)")
+    print(f"Perfil: {run.profile_id} ({run.profile_type})")
+    print(f"Duração lógica: {run.duration_s:.6f} s; processamento: {run.computation_time_s:.6f} s")
+    print(f"Vértices visitados: {' → '.join(run.visited)}")
+    for vertex, duration in run.hovers:
+        print(f"Permanência contínua válida em {vertex}: {duration:.6f} s")
+    print(f"Reinícios de permanência: {run.hover_resets}")
+    xy_error = ('indisponível' if run.maximum_hover_horizontal_error_m is None
+                else f'{run.maximum_hover_horizontal_error_m:.9f} m')
+    z_error = ('indisponível' if run.maximum_hover_vertical_error_m is None
+               else f'{run.maximum_hover_vertical_error_m:.9f} m')
+    print(f"Erros máximos durante HOVER: XY={xy_error}; Z={z_error}")
+    print(f"Retorno confirmado: {run.return_confirmed}; pouso confirmado: {run.landing_confirmed}")
+    precontact = run.precontact_vertical_velocity_mps
+    print(f"Velocidade vertical pré-contato: {precontact if precontact is not None else 'indisponível'} m/s")
+    print(f"Falhas/interrupções: {', '.join(run.failures) or 'nenhuma'}")
+    if args.output:
+        print(f"CSV: {args.output}; eventos: {args.output}.events.csv; avaliação: {args.output}.truth.csv; resumo: {args.output}.summary.json")
+    print("Tolerâncias: propostas de engenharia, sem aprovação docente; não comprova Gazebo ou voo real")
+    return 0 if run.result == 'COMPLETED' else 130 if run.result == 'ABORTED' else 1
 
 
 def _print_plan(trajectory) -> None:

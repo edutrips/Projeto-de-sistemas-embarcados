@@ -23,7 +23,9 @@ comprovada. A infraestrutura Gazebo/PX4 existente simula um X500, não o DJI Min
 | SIM-01A | Concluída: gerador quintico, amostragem e CLI `plan`; 66 testes anteriores preservados |
 | SIM-01B | Concluída: seguidor cinemático, execução acelerada, perturbações, métricas, CSV, perfis dev/oficial e documentação |
 | SIM-01C | Implementada: playback imutável, GUI Matplotlib opcional, CSV SIM-01A/B e exportação PNG headless; smoke de janela não disponível nesta sessão |
-| Missão / voo real | Pendente: máquina de estados, supervisão, integração, critérios aprovados e evidência física |
+| MISSION-01 | FSM Q1 concluída no backend cinemático incremental, com permanências observadas, falhas essenciais e logs separados |
+| PX4-01A | Próximo marco: implementar o adaptador PX4 e seu agendador; não iniciado |
+| Voo real | Pendente: integração, critérios aprovados e evidência física |
 
 ## SIM-01B — parâmetros e resultados observados
 
@@ -55,8 +57,9 @@ Teste completo:
 .venv/bin/python -m unittest discover -s tests/unit -v
 ```
 
-SIM-01C: suíte completa com 87 testes aprovados e zero falhas, incluindo os 79
-testes do baseline SIM-01B. Critérios numéricos estão em
+Baseline MISSION-01 confirmado: checkpoint `db818f9`, branch
+`feature/simulation-mission`, 87 testes anteriores. Suíte MISSION-01: 116 testes
+aprovados, zero falhas (inclui baseline). Critérios numéricos estão em
 `docs/TEST_PLAN.md`; perfis reproduzíveis e CSV no manual. Reproduza os perfis:
 
 ```bash
@@ -70,8 +73,8 @@ O pacote Python funciona sem iniciar Docker/ROS 2/Gazebo. `plan` produz apenas
 referência matemática; `simulate` executa um modelo cinemático simplificado.
 `visualize` exibe trajetória 3D/XY e diagnósticos, controla apresentação temporal
 ou salva PNG. O playback não modifica os dados nem reproduz a dinâmica. Não há
-aerodinâmica, atitude, modelo de motores, adaptador físico, máquina de estados ou
-monitor dos pairados. Contato simulado com o solo não prova pouso.
+aerodinâmica, atitude, modelo de motores ou adaptador físico. A FSM e o monitor
+de permanência agora estão em `mission/` e consomem somente observações/status. Contato simulado com o solo não prova pouso.
 
 SIM-01C foi testada em modo headless, incluindo PNG gerado pelo backend Agg, e
 ambos os perfis passaram pela CLI com exportação estática. A tentativa de abrir
@@ -101,12 +104,72 @@ precisam de verificação. Preservar `AGENTS.md`.
 
 ## Pendências e próximos passos
 
-- Próximo gate: MISSION-01A, conforme solicitação futura; não iniciar nesta etapa.
-- Implementar depois máquina de estados e supervisão, usando somente telemetria
-  observada para decisões; verificar intervalos contínuos, lacunas e falhas.
+- Próximo gate: PX4-01A, somente mediante solicitação futura. Implementar
+  `MissionBackend` e agendador ROS/PX4 seguindo `ARCHITECTURE.md`, sem reescrever
+  a FSM. Exige normalização de coordenadas/tempo, confirmação de comandos e
+  evidência de contato/vz pré-contato; nunca expor ground truth à missão.
 - Definir, aprovar e congelar limites antes de qualquer integração física.
 - Validar separadamente interface Android/DJI; não presumir compatibilidade.
 - Questão 2, testes físicos e evidências de voo permanecem pendentes.
 
 Não foram implementados comandos físicos de voo. Esta etapa não alterou Docker,
 ROS 2, Gazebo ou Android.
+
+
+## MISSION-01 — resultados e transferência
+
+Enunciado `P2_PSI3442_2026_v2_5.docx` lido somente para confirmar P01–P06:
+quatro vértices, 60 s contínuos, retorno sem segunda permanência, pouso suave
+com evidência e critérios propostos antes do ensaio. Documentos acadêmicos,
+Docker/ROS/Gazebo e GUI foram preservados. Nenhuma dependência foi instalada.
+
+As duas execuções CLI `mission --backend mock` completaram em malha fechada;
+`mock` nesta CLI corresponde a `simulation.backend.KinematicBackend`. O backend
+inerte original de diagnose não foi modificado. `MissionBackend` estende a porta
+CORE-01 apenas com `send_reference` e `mission_status`; estado real interno fica
+no registrador externo, separado em `.truth.csv`. O modelo matemático SIM-01B é
+reutilizado, com vz pré-contato adicionada antes da restrição do solo.
+
+| Medida observada (seed 42, sem perturbações) | Desenvolvimento | Oficial |
+|---|---:|---:|
+| Resultado cinemático | COMPLETED | COMPLETED |
+| Tempo lógico total | 110,5 s | 330,6 s |
+| Tempo computacional desta execução | 0,193802 s | 0,675899 s |
+| Permanência A | 5,1 s | 60,1 s |
+| Permanência B | 5,0 s | 60,0 s |
+| Permanência C | 5,0 s | 60,0 s |
+| Permanência D | 5,1 s | 60,1 s |
+| Reinícios | 0 | 0 |
+| Máximo erro XY em HOVER | 0,000173768 m | 0,000173768 m |
+| Máximo erro Z em HOVER | 0,000168131 m | 0,000168131 m |
+| vz pré-contato | -0,000229737 m/s | -0,000229737 m/s |
+| Retorno / pouso confirmados | Sim / Sim | Sim / Sim |
+| Registros observados | 1106 | 3307 |
+
+Pequenos acréscimos na duração resultam da confirmação discreta a 10 Hz, da
+primeira amostra válida e do arredondamento do tempo lógico. Não há ajuste
+retrospectivo de limites nem exigência de coincidir com a trajetória nominal.
+Continuidade é amostrada; sensor de contato é virtual ideal, não dispositivo
+físico. O perfil de desenvolvimento não cumpre o requisito oficial. O oficial
+cumpre os intervalos no modelo cinemático, sem aprovar Gazebo ou voo real.
+
+Ensaios essenciais passaram: reinícios por posição/altura/rapidez, lacuna,
+invalidade e repetição; perda temporária recupera e perda persistente aborta;
+timestamp regressivo aborta; destino inalcançável não avança; cancelamento
+aguarda confirmação; aborto sem confirmação termina FAILED; sem vz pré-contato
+não conclui pouso; toque acima do limite falha; comandos rejeitados e falhas de
+leitura/planta não deixam execução infinita. Mesma seed preserva amostras/eventos.
+
+Reprodução, sem Docker/ROS/GUI:
+
+```bash
+.venv/bin/python -m unittest discover -s tests/unit -v
+.venv/bin/p2-drone mission --backend mock --config configs/square_dev.yaml --sim-config configs/simulation.yaml --output logs/mission_dev.csv
+.venv/bin/p2-drone mission --backend mock --config configs/square.yaml --sim-config configs/simulation.yaml --output logs/mission_official.csv
+```
+
+Os CSVs foram conferidos em `/tmp/mission_dev.csv` e `/tmp/mission_official.csv`:
+timestamps crescentes, quatro eventos `hover_complete`, resultado final e
+observações separados dos sidecars de eventos, parâmetros/resumo e ground truth.
+Tempos computacionais variam e não são evidência de tempo físico. As tolerâncias
+permanecem propostas de engenharia sem aprovação docente.

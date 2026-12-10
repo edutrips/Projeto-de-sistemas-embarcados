@@ -1,0 +1,11 @@
+# Propostas de engenharia exclusivas desta etapa cinemática; sem aprovação docente.
+monitoring_frequency_hz: 10.0
+telemetry_max_age_s: 0.25
+telemetry_failure_timeout_s: 2.0
+preflight_timeout_s: 5.0
+takeoff_timeout_s: 30.0
+transit_timeout_s: 30.0
+hover_timeout_s: 180.0
+landing_timeout_s: 60.0
+abort_timeout_s: 60.0
+global_timeout_s: 900.0

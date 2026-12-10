@@ -79,6 +79,25 @@ objetos Python e campos extras são rejeitados. O erro sai em stderr com status
 2. Unidades devem ser exatamente `m`, `m/s`, `rad`, `s`, `Hz`. Conversão implícita
 de centímetros ou referencial NED não faz parte do carregamento.
 
+## Missão Q1 — MISSION-01
+
+| Sintoma | Verificação |
+|---|---|
+| `preflight_*` | Capacidades, prontidão, origem observada, GROUNDED e `BackendStatus` com referencial/solo conhecidos |
+| `takeoff_timeout` / `transit_timeout` | Confronte referência e observação no CSV; tempo nominal sozinho não comprova chegada |
+| `hover_timeout` | Veja erros XY/Z, rapidez 3D, resets, invalidade e lacunas; não aumente tolerâncias para aprovar |
+| `telemetry_timeout` | Observe idade, conexão, source_timestamp e validade por campo; repetição não acumula permanência |
+| `timestamp_backwards` / troca de domínio | A FSM aborta; adaptador deve normalizar épocas e detectar reinício |
+| `landing_timeout_inconclusive` | Falta contato, GROUNDED, status atual, origem estabilizada ou vz pré-contato; z=0 e vz=0 isolados não confirmam |
+| `touchdown_vertical_speed_exceeded` | Consulte a velocidade antes do clamp em `.summary.json`; não use a velocidade zerada no solo |
+| `abort_confirmation_timeout` | Ação foi solicitada mas não confirmada; resultado FAILED e pouso não presumido |
+| `--backend px4` rejeitado | Adaptador não implementado nesta etapa; somente `mock` cinemático disponível |
+
+Reproduza falhas essenciais com `test_mission.py`; para cancelamento real da
+CLI use `--cancel-after 14`. Campos observados e ground truth estão em arquivos
+separados; eventos registram comandos e resultados, não só transições. Cada
+intervalo concluído aparece uma vez como `hover_complete` no arquivo de eventos.
+
 ## Investigação futura de telemetria e comunicação
 
 Ainda não implementada. Ao introduzir um adaptador, registrar separadamente
@@ -90,7 +109,7 @@ uma amostra chegou. `VALID` não significa que uma amostra continua recente.
 
 Pedidos aceitos precisam de confirmação correlacionada. Perda de conexão,
 timeout, reinício de relógio e dados parciais devem ser injetados primeiro em
-testes sem voo. A continuidade dos 60 s exigirá reinício do intervalo quando
-houver violação ou lacuna; o temporizador atual só mede duração. Logs,
-reprodução e transporte ainda não existem. Consultar o README para diagnóstico
+testes sem voo. O monitor MISSION-01 já reinicia a contagem em violações, repetição e lacunas;
+os testes atuais são cinemáticos. Transporte e correlação de confirmações PX4
+ainda precisam ser implementados; logs de missão já estão disponíveis. Consultar o README para diagnóstico
 da infraestrutura existente, mantendo-a separada do diagnóstico do núcleo.

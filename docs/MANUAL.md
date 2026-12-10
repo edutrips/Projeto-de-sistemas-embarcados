@@ -55,6 +55,7 @@ venv isolado com `pip --no-index --find-links CAMINHO`. Os testes não usam rede
 | `p2-drone simulate --config PERFIL --sim-config SIM [--output CSV]` | Acompanhar referência no simulador cinemático offline |
 | `p2-drone visualize --config PERFIL --sim-config SIM [--speed N] [--save-figure PNG]` | Simular e visualizar, ou exportar imagem estática |
 | `p2-drone visualize --input CSV [--speed N] [--save-figure PNG]` | Reproduzir registro existente |
+| `p2-drone mission --backend mock --config PERFIL --sim-config SIM [--mission-config YAML] [--output CSV]` | Executar Q1 em malha fechada cinemática |
 
 Código de saída 0 indica diagnóstico executado, configuração válida ou plano
 calculado/exportado; código 2 indica argumento, arquivo, configuração, plano
@@ -64,14 +65,15 @@ Nenhum comando arma aeronaves, inicia voo ou emite comandos a hardware.
 
 `plan` gera referências nominais analíticas em memória/CSV; não executa voo.
 `simulate` executa um modelo cinemático simplificado e acelerado; `visualize`
-mostra e reproduz sem mudar os resultados. `monitor`, `replay` e `run` estão planejados e não implementados. A máquina de estados, o
-monitor de permanência e os adaptadores reais seguem pendentes.
+mostra e reproduz sem mudar os resultados. `mission` executa a FSM Q1 e verifica
+permanências observadas no backend cinemático incremental. `monitor`, `replay`
+e `run` continuam comandos futuros; adaptadores reais continuam pendentes.
 
 ## Configuração da Questão 1
 
 O perfil inicial estabelece A=(0;0;1,80), B=(1,50;0;1,80),
 C=(1,50;1,50;1,80), D=(0;1,50;1,80), em metros. São quatro permanências de
-60 s e retorno a A para estabilização e pouso futuros, sem repetir os 60 s.
+60 s e retorno a A para estabilização e pouso, sem repetir os 60 s.
 
 | Parâmetro proposto | Valor inicial |
 |---|---|
@@ -186,6 +188,70 @@ sessão sem display, use `--save-figure`; controles e relógio ainda são testad
 sem janela pela suíte `unittest`. Essa visualização é ferramenta de depuração,
 não evidência de segurança, telemetria física ou cumprimento da missão.
 
+## Missão autônoma Q1 — MISSION-01
+
+Não exige instalação adicional nem Matplotlib. A CLI usa `mock` como nome do
+backend cinemático incremental; `diagnose` mantém seu backend inerte original.
+
+```bash
+.venv/bin/p2-drone mission --backend mock --config configs/square_dev.yaml --sim-config configs/simulation.yaml --output logs/mission_dev.csv
+.venv/bin/p2-drone mission --backend mock --config configs/square.yaml --sim-config configs/simulation.yaml --output logs/mission_official.csv
+.venv/bin/p2-drone mission --backend mock --config configs/square_dev.yaml --sim-config configs/simulation.yaml --mission-config configs/mission.yaml --cancel-after 14
+```
+
+A missão segue TAKEOFF, HOVER A, TRANSIT B, HOVER B, TRANSIT C, HOVER C,
+TRANSIT D, HOVER D, RETURN A e LANDING. O tempo de movimento é relativo à entrada
+na fase; atingir o tempo nominal não confirma chegada. Após esse tempo a missão
+mantém a referência no destino até posição e velocidade observadas satisfazerem
+os limites, ou até timeout. O retorno confirma chegada em A antes do pouso, sem
+nova permanência completa. O perfil inverso já permitido também é respeitado.
+
+Tolerâncias preservadas do perfil: erro horizontal euclidiano <=0,10 m, erro
+vertical absoluto <=0,08 m, rapidez 3D <=0,10 m/s. O intervalo contínuo começa
+somente na primeira amostra válida e reinicia em violação, repetição,
+invalidade ou lacuna >0,25 s. Dados atuais são exigidos (idade <=0,25 s no
+padrão); timestamp da fonte é normalizado ao domínio do consumidor. Verificação
+por amostragem a 10 Hz é evidência discreta; não mede o comportamento entre
+amostras. Os limites são propostas de engenharia sem aprovação docente.
+
+`configs/mission.yaml` contém cadência 10 Hz, idade máxima 0,25 s, timeout de
+telemetria 2 s, preflight 5 s, decolagem 30 s, trânsito/retorno 30 s, permanência
+180 s, pouso 60 s, aborto 60 s e limite nominal global 900 s. A confirmação de
+aborto tem prazo próprio adicional ao limite global. Ausência temporária de
+telemetria interrompe a contagem e mantém a última referência até recuperação
+ou timeout. Configurações inválidas são rejeitadas; tolerâncias não são
+ampliadas automaticamente. `--mission-config` é opcional; sem ele, esses mesmos
+valores são os padrões da aplicação.
+
+O pouso exige posição/velocidade observadas, estado GROUNDED e status fresco de
+pouso/contato após o início da fase, com módulo de vz pré-contato <=0,15 m/s.
+A velocidade zerada pela restrição do plano z=0 não serve como evidência. O
+backend cinemático reporta um sensor virtual ideal de contato e a velocidade
+antes do clamp; este sensor não representa dispositivo do DJI. Sem evidência
+indispensável, a missão falha por pouso inconclusivo. Pedido aceito não confirma
+execução. No aborto, aguarda confirmação da ação segura; se faltar confirmação,
+termina FAILED. `ABORTED` não implica que a missão ou o pouso foram concluídos.
+
+`--output` cria o diretório e quatro arquivos:
+
+| Arquivo | Conteúdo |
+|---|---|
+| CSV indicado | Estado, vértice, tempo lógico/fonte, referência, posição/velocidade observadas, qualidade/idade, erros, tolerâncias, permanência, contato e eventos |
+| `CSV.events.csv` | Todas as transições, comandos/ACKs, resets e falhas com motivo e timestamp |
+| `CSV.truth.csv` | Ground truth separado e identificado, exclusivo para avaliação |
+| `CSV.summary.json` | Resultado, quatro intervalos concluídos, erros máximos de HOVER (incluindo violações), resets, retorno/pouso, vz pré-contato, seed e configurações efetivamente usadas |
+
+Campos desconhecidos ficam vazios nos CSVs ou `null` no JSON. A FSM não recebe
+o arquivo nem os objetos de ground truth. Códigos CLI: 0 COMPLETED, 1 FAILED
+(inclui resultado inconclusivo), 130 ABORTED confirmado, 2 entrada/arquivo inválido.
+Ctrl+C solicita aborto; a simulação continua acelerada para aguardar confirmação.
+Tempos lógicos, computação e voo físico são conceitos distintos.
+
+Os comandos `plan`, `simulate` e `visualize` mantêm os contratos SIM-01A/B/C.
+Não há visualização nova de missão nesta etapa; examine CSV/eventos/resumo. O
+contrato do próximo adaptador PX4 está em `ARCHITECTURE.md`. A CLI não oferece
+backend PX4, ROS ou físico nesta versão.
+
 ## Testes seletivos e inspeção
 
 ```bash
@@ -195,6 +261,7 @@ não evidência de segurança, telemetria física ou cumprimento da missão.
 .venv/bin/python -m unittest discover -s tests/unit -p test_cli.py -v
 .venv/bin/python -m unittest discover -s tests/unit -p test_trajectory.py -v
 .venv/bin/python -m unittest discover -s tests/unit -p test_visualization.py -v
+.venv/bin/python -m unittest discover -s tests/unit -p test_mission.py -v
 git diff --cached --check
 git diff --check
 git diff --stat
