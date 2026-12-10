@@ -1,4 +1,4 @@
-"""CLI de inspeção local; não contém comando de voo."""
+"""CLI local e integração de voo exclusivamente PX4 SITL autorizada."""
 
 import argparse
 import csv
@@ -37,11 +37,13 @@ def diagnose() -> int:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        prog="p2-drone", description="Planejamento e contratos, sem execução de voo",
+        prog="p2-drone", description="Planejamento, missão e integração PX4 SITL",
         epilog="Planejados, ainda não implementados: monitor, replay, run.",
     )
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("diagnose", help="diagnóstico Python e backend inerte")
+    diagnostic = commands.add_parser("diagnose", help="diagnóstico passivo")
+    diagnostic.add_argument("--backend", choices=("mock", "px4"), default="mock")
+    diagnostic.add_argument("--output", help="salvar diagnóstico PX4 em JSON")
     validate = commands.add_parser("validate-config", help="validar configuração da Questão 1")
     validate.add_argument("--config", required=True, help="caminho do arquivo YAML")
     plan = commands.add_parser("plan", help="gerar referências matemáticas da Questão 1")
@@ -53,12 +55,17 @@ def main(argv: list[str] | None = None) -> int:
     simulate.add_argument("--sim-config", required=True, help="parâmetros do simulador em YAML")
     simulate.add_argument("--output", help="exportar amostras da simulação para CSV")
     mission = commands.add_parser("mission", help="executar a FSM Q1 em malha fechada cinemática")
-    mission.add_argument("--backend", required=True, choices=("mock",), help="mock = backend cinemático incremental local")
+    mission.add_argument("--backend", required=True, choices=("mock", "px4"), help="mock cinemático ou PX4 SITL autorizado")
     mission.add_argument("--config", required=True)
-    mission.add_argument("--sim-config", required=True)
+    mission.add_argument("--sim-config", help="obrigatório somente com --backend mock")
+    mission.add_argument("--allow-sitl-flight", action="store_true")
     mission.add_argument("--mission-config", help="timeouts e cadência; padrão configs/mission.yaml equivalente embutido")
     mission.add_argument("--output", help="CSV observado, eventos e ground truth separado")
     mission.add_argument("--cancel-after", type=float, help="cancelar após N segundos lógicos")
+    smoke = commands.add_parser("px4-smoke", help="decolar/pairar/pousar no SITL X500")
+    smoke.add_argument("--allow-sitl-flight", action="store_true")
+    smoke.add_argument("--altitude", type=float, default=1.0)
+    smoke.add_argument("--output", default="logs/px4_smoke.csv")
     visualize = commands.add_parser("visualize", help="visualizar plano ou reproduzir resultados")
     source = visualize.add_mutually_exclusive_group(required=True)
     source.add_argument("--config", help="perfil da trajetória a simular")
@@ -68,6 +75,15 @@ def main(argv: list[str] | None = None) -> int:
                             help="velocidade inicial: 0.5, 1, 2, 5, 10 ou 20 (padrão 5)")
     visualize.add_argument("--save-figure", help="salvar PNG estático sem abrir janela")
     args = parser.parse_args(argv)
+    if args.command == "px4-smoke" or (args.command in ("diagnose", "mission") and args.backend == "px4"):
+        try:
+            if args.command != "diagnose" and not args.allow_sitl_flight:
+                raise ValueError("PX4 exige --allow-sitl-flight; somente SITL X500 verificado")
+            from p2_drone.adapters.px4.runner import run_cli
+            return run_cli(args)
+        except (ImportError, RuntimeError, OSError, ValueError) as exc:
+            print(f"PX4 indisponível/falha: {exc}", file=sys.stderr)
+            return 2
     if args.command == "diagnose":
         return diagnose()
     if args.command == "visualize":
@@ -132,6 +148,8 @@ def main(argv: list[str] | None = None) -> int:
 
 def _mission(args) -> int:
     try:
+        if not args.sim_config:
+            raise ValueError("--sim-config é obrigatório com --backend mock")
         from p2_drone.core.config import load_square_config
         from p2_drone.simulation import load_simulation_config
         from p2_drone.mission.config import MissionConfig, load_mission_config

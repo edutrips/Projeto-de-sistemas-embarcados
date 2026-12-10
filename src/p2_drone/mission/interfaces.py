@@ -32,7 +32,7 @@ class BackendStatus:
 
 @runtime_checkable
 class MissionBackend(DroneBackend, Protocol):
-    """Referências no relógio/ENU local do consumidor; ACK não confirma chegada.
+    """Referências no relógio/referencial local Z positivo para cima do consumidor; ACK não confirma chegada.
 
     O adaptador deve normalizar timestamps e declarar contato/pouso disponíveis.
     Não há método de leitura de ground truth nesta porta.

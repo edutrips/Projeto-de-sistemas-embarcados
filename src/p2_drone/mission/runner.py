@@ -79,7 +79,7 @@ def run_kinematic_mission(profile, simulation_config, config: MissionConfig | No
         {'profile': asdict(profile), 'mission': asdict(config), 'simulation': asdict(simulation_config)})
 
 
-def write_mission_csv(path: str | Path, run: MissionRun):
+def write_mission_csv(path: str | Path, run: MissionRun, *, evidence='kinematic_observed'):
     """CSV principal observado; dois sidecars para eventos e avaliação independente."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -97,7 +97,7 @@ def write_mission_csv(path: str | Path, run: MissionRun):
         for sample in run.samples:
             observation, conditions, status = sample.observation, sample.conditions, sample.status
             row = dict(profile_id=run.profile_id, profile_type=run.profile_type,
-                evidence='kinematic_observed', timestamp_s=f'{sample.timestamp_s:.12g}',
+                evidence=evidence, timestamp_s=f'{sample.timestamp_s:.12g}',
                 state=sample.state, vertex=sample.vertex,
                 segment_id=sample.reference.segment_id if sample.reference else '',
                 telemetry_valid=observation.valid if observation else False,

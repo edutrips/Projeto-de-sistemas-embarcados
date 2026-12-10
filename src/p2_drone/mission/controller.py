@@ -310,7 +310,7 @@ class MissionController:
                         and conditions.within and telemetry.flight_state is FlightState.GROUNDED
                         and self.takeoff_confirmed and self.return_confirmed and len(self.hovers) == 4):
                     self.landing_confirmed = True
-                    self._transition(MissionPhase.COMPLETED, 'landing_confirmed_kinematic')
+                    self._transition(MissionPhase.COMPLETED, 'landing_confirmed')
             return
         if conditions.within and elapsed >= self._segment.duration_s:
             if self.phase is MissionPhase.TAKEOFF:
