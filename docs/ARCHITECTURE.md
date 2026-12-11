@@ -744,3 +744,94 @@ mantém heading observado. O hook padrão no backend Q1 mantém comportamento
 anterior. Autorização SITL, prestream, ACKs, watchdogs, reset do estimador e pouso
 continuam no backend existente, sem alteração de firmware/failsafe. A câmera
 não deve executar OpenCV no callback/timer do heartbeat.
+
+
+## Q2-04 — integração operacional e retomada temporal
+
+A integração local em `adapters/px4/balloon_runtime.py` liga a câmera RGB e
+CameraInfo da bridge ao worker OpenCV, inbox limitada, tracking e FSM Q2-03.
+`VisualPX4Backend` conserva o caminho Offboard, preflight, ACK, watchdog e
+AUTO_LAND existente. O transporte aceita tópicos extras somente de saída e
+recusa a substituição de interfaces Q1. Posição/atitude de controle vêm do
+PX4; a geometria Gazebo pertence exclusivamente ao avaliador separado.
+
+O runtime Q2 exige `UXRCE_DDS_SYNCT=0` no container Q2: o timestamp DDS é hrt
+PX4, atualizado pelo Gazebo, e a câmera usa a mesma época `/clock`. Essa
+configuração segue o [guia PX4 para tempo de simulação](https://docs.px4.io/v1.18/en/ros2/user_guide).
+O default de `inspect_sitl()` e o container Q1 continuam exigindo SYNCT=1.
+O parâmetro altera tradução de relógio, sem modificar preflight/failsafes.
+O runtime não usa o relógio ROS implícito do node como fonte da missão.
+
+| Tempo | Origem e uso |
+|---|---|
+| Monotônico host | timeout, recepção, scheduling, ACK e watchdog backend |
+| Realtime host | somente guarda de salto do relógio de parede do backend |
+| Gazebo `/clock` | FSM, captura RGB, permanência e pose PX4 em segundos |
+| Cabeçalho RGB | timestamp de captura Gazebo, preservado |
+| PX4 odometria | `timestamp_sample` em µs, posição e quaternion atômicos |
+| PX4 atitude | Hamilton wxyz FRD→NED, q válido e contador de reset |
+| XRCE TimesyncStatus | diagnóstico histórico; no modo direto não define a época |
+
+`SimTimeLink` exige amostras de relógio e fonte antes da prontidão. Verifica
+pausa via recepção host ≤0,15 s, época e idade de cada amostra; um reset de
+`/clock` é fatal. A taxa sim/host é medida, sem presumir igualdade no modo
+compartilhado. No caminho histórico XRCE a banda [0,95;1,05] continua necessária.
+Não há clamp de timestamp nem substituição de sensor ausente.
+
+O backend Q2 converte fontes para watchdog por pares observados host/sim,
+conservando os limites originais: posição/ACK 0,25 s, estado/pouso 1,5 s. A
+odometria/imagem da missão tem seus limites mais curtos próprios.
+`SimulationRosTransport` modifica somente timestamps enviados no fio; o
+relógio real do backend continua separado. `wire_messages.jsonl` registra
+publicações reais e mede heartbeat, em vez de inferi-lo de chamadas do timer.
+
+`ObservedPoseBuffer` interpola posição e quaternion por SLERP, sem extrapolação
+e com bracket máximo0,10 s. Clock/pose e tick da missão usam o mesmo lock. Uma
+pose que chega antes do `/clock` fica pendente até o instante de captura estar
+no passado observado; seu carimbo permanece intacto. Startup aguarda também
+estado e pouso frescos, por no máximo15 s, antes de preparar o voo.
+
+O TAKEOFF usa o quintico Q1 para1,2 m, com os limites configurados de velocidade
+e aceleração. Os demais estados reutilizam tracking/FSM/controle visual Q2-03.
+As bandas conservadoras são [0,65;1,15] m, nominal0,90 m, mínimo avanço0,55 m.
+Elas medem proxy AABB, sem certificar envelope externo completo ou R04.
+
+A referência independente usa coletor Gazebo separado a20 Hz solicitados e
+análise offline em `validation/balloon_live.py`; nunca entra na autonomia.
+A análise verifica todos os balões em cada pose de referência amostrada, além
+dos intervalos por imagens novas, identidade, telemetria, clocks e banda.
+Sem sensor de contato/envelope completo, separação positiva amostrada não
+certifica ausência absoluta de colisão entre amostras.
+
+Evidências históricas A/B: `logs/q2_04_run01/`. Recuperação sem voo:
+`logs/q2_04_recovery01/`. Retomada e decisões anteriores aos ensaios:
+`logs/q2_04_resume01/`, especialmente `time_mode_decision.md` e `progress.md`.
+
+No relógio direto, snapshots de clock/pose/associação usam o mesmo lock do tick.
+Uma odometria que chega antes de seu `/clock` é guardada com o timestamp
+original, mas só fica disponível quando aquele instante já foi observado.
+Isso evita falsos futuros por ordem entre tópicos, sem extrapolar ou reescrever
+capturas. Startup requer também a primeira posição/status/pouso fresca.
+Os TTLs originais por tópico continuam distintos dos limites de pose e imagem.
+
+Pose indisponível fornece medições INVALID sem valores e sem timestamp de fonte
+fabricado. Uma falha do backend/clock operacional encerra o caminho nominal;
+o shutdown reutiliza a interrupção existente e conserva a recepção por até65s
+adicionais para observar pouso/desarme se o primeiro supervisor perdeu o link.
+Sem observação fresca, a conclusão permanece indisponível. Não há comando
+forçado nem alegação de pouso com base apenas em ACK; os failsafes PX4 continuam
+responsáveis durante perda de comunicação.
+
+Renderização é parte da infraestrutura de aquisição: GPU exposta ao container
+não implica que Ogre a selecione. O perfil Q2 fornece um ICD GLVND explícito
+para a biblioteca NVIDIA já presente. A câmera mantém640×480/15Hz configurados;
+suas frequências reais e gaps são medidos, separados do controle20Hz host e
+dos relógios de captura em simulação. Q1 e sua seleção gráfica não mudam.
+
+Q2-60S-FINAL: `ClockedVisualPX4Backend` captura origem NED pela mediana de uma
+janela observada estável; `ORIGIN_WAIT` ocorre após restauração normal do modo
+ocioso e antes do prestream/armamento. O backend Q1 mantém sua implementação.
+A FSM aceita `Limits.takeoff_z_margin_m` opcional (default0,03m, development até
+0,10m), exclusivamente no corredor inicial PREFLIGHT/TAKEOFF, velocidade<=0,15m/s,
+até o primeiroZ>=0,15m, latched. A origem permanece fixa; dados de referência
+Gazebo continuam restritos à validação independente offline. TTLs não mudam.

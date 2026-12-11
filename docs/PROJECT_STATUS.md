@@ -660,3 +660,98 @@ assumem espaço livre. Energia desconhecida é registrada como indisponível.
 Perfil oficial permanece bloqueado por seis requisitos de geometria/medição/
 visibilidade/controle/margem; hardware físico não validado. Próximo gate: Q2-04,
 somente mediante nova etapa.
+
+
+## Q2-04 — retomada de 11/12/2026
+
+Este bloco atualiza as descrições históricas acima. Branch
+`feature/balloon-mission`, HEAD publicado `020bdc1`; código Q2-04 local ainda
+sem commit. Gates A e B históricos permanecem PASS: B `single_target/attempt03`
+completou1 alvo,5,016 s contínuos, pouso/desarme e análise independente.
+O checkpoint antigo terminou em attempt02; o relatório de recuperação
+identificou e preservou a evidência posterior.
+
+A recuperação do ambiente terminou PARTIAL_RECOVERY. A retomada corrigiu a
+origem dos timestamps e aprovou 25s,60s e interrupção visual sem voo. A GUI
+existente foi restaurada em container separado, sem instalação: o diagnóstico
+anterior consultara nome de pacote inadequado; `libgz-gui8` já estava disponível.
+O mundo Q2/X500/três balões foi conferido visualmente, sem segundo servidor.
+
+No Q2 foi adotado clock Gazebo direto (`UXRCE_DDS_SYNCT=0`) conforme o guia PX4,
+sem alterações de firmware, parâmetros de segurança, tolerâncias ou container Q1.
+O relato detalhado das tentativas, correções e gates atuais está em
+`logs/q2_04_resume01/progress.md`. Não confundir PASS conservador com R04 oficial
+0–5 cm ou hardware físico. O perfil oficial continua bloqueado.
+
+
+Encerramento parcial Q2-04-RESUME após limite explícito de duas rodadas:
+GateR aprovado em round2_passive25/60, readiness contínua, residual máximo8ms,
+gapPX4 máximo31,9ms. Single07 revalidou GateB:5,016sSIM, recuo/pouso/desarme,
+análise independentePASS. Multi_dev01 bloqueou na preparação: comandos176
+aceitos, ARM400 publicado sem ACK observado; timeout5s, nenhum armamento.
+C60 não executado. Estado final direto: pousado/desarmado/emrepouso,
+semfailsafe; Offboard retido, preflightFalse, sem bypass. HistóricoGateB
+preservado e986+239 evidências verificadas sem alterações. Relatório/checkpoint:
+logs/q2_04_resume01/report.txt e progress.md.5cm, ensaios complementares e
+aperfeiçoamento documental adiados pelo operador. Q2-05 permanece bloqueado.
+
+## Q2-04-FINAL — resultado parcial de11/12/2026
+
+`PARTIAL_MULTI_TARGET_SITL`: dev04 completou autonomamente green_01/red_01/blue_01,
+5,016s contínuos cada (15,048sSIM), zero duplicatas, recuos/pouso/desarme.
+Análise independente17 verificações globais +10 por alvo PASS; auditoria adicional
+de fontes confirma telemetria/capturas estritamente novas nos intervalos aceitos.
+122,212sSIM/162,950096sHOST (ratio0,749996); erro/proxy geométrico não certifica5cm.
+
+ACK: o ARM400 histórico não apareceu no último uORB, que conservava176 anterior;
+camada exataDDS/XRCE não comprovada, sem rejeição observada. Q2 ganhou até2
+retransmissões limitadas, mantendo prazo original5s/ACK+estado/semforcearm.
+Nesta sessão os primeiros envios400 foram aceitos, sem precisar retransmitir.
+Busca multi-alvo também exigiu enviar a taxa yaw já limitada ao yawspeed PX4:
+antes apenas0,726rad em40s, causando timeout. Q1 conserva yawspeedNaN.
+321 testes host e165ROS PASS,7regressões novas; sem commits/pushes/hardware.
+
+Full60 foi tentado SOMENTE após dev04 aprovado e falhou antes de permanência:
+observed_volume_exceeded, Zrelativo=-0,030744m para margemoriginal0,03m.
+Comparação offline: base física Gazebo permaneceu0,226999m (deltaamostrado0),
+indicando variação do estimador/datum pré-armamento. Reinício limpo não resolveu;
+sem alterar tolerância/origem retrospectivamente ou usar truth na autonomia.
+Pouso/desarme finais confirmados; Loiter, preflighttrue e GCSconectado.
+GUI/câmera exercitadas no solo;15spassivo24/24, sem vooGUI. Gravação ao vivo
+confiável e3x60 permanecem bloqueadas pela estabilidade da origem/preparação.
+GateR e GateB históricos intactos; tentativas rejeitadas preservadas.
+Evidências, comandos exatos, relatório e checkpoint: `logs/q2_04_final01/`.
+Próximo: diagnóstico de capture_origin()/prestream/inícioFSM com registros
+coletados; só então revalidar comportamento afetado e3x60. Q2-05/5cm bloqueados.
+
+
+## Q2-60S-FINAL — demonstração conservadora aprovada
+
+`logs/q2_60s_final01/full60_03` e análise independente `analysis_full60_03`:
+PASS_MULTI_TARGET_SITL,green_01→red_01→blue_01,60,060s contínuosSIM poralvo,
+180,180s válidos,zero duplicatas;281,736sSIM/375,651sHOST,RTF0,749994;
+pouso/desarme confirmados.17globais+10porvisitaPASS. Separação mínima do modelo
+collision/rotor amostrado0,699277m; nenhuma colisão observada, sem certificação
+absoluta de contato/envelope.329unittesthost/188containerPASS,sem skips finais.
+
+Captura Q2 por mediana de janela estável, sem exigir NEDz absoluto zero;
+ORIGIN_WAIT após Loiter, antes de prestream/armamento. Demo separado em
+`configs/balloon_demo60.yaml`:60SIM, margem Z inicial10cm latched após+15cm,
+velocidade<=.15m/s; standoff nominal1,20m/banda[.65,1.55]m para manter reserva
+frente aos vizinhos durante60s. Mínimos.55seguro/.15obstáculo e watchdogs mantidos.
+Prazo HOST1290s compatível com global600SIM. Sem truth na autonomia.
+Baseline5s YAML/evidências e backendQ1 preservados porSHA256. Sem commit/push.
+
+Tentativasfull60_01/02 rejeitadas preservadas: detecção de solo retirada no
+spool-up e margem de vizinho durante últimoHOLD, respectivamente. Correções
+justificadas antes de cada ensaio em progress.md. Passivo03 bloqueou corretamente
+apenas1alvo visível após pouso; restart guardado e passivo04PASS24/24 precederam
+voo aceito. Tutorial manual Q1/Q2, GUI/QGC/câmera/cancelamento/alternância em
+`logs/q2_60s_final01/recording_commands.md`; relatório completo report.txt/json.
+
+Pronto para gravação conservadora headless. GUI tem validação passiva anterior,
+sem voo completo comGUI nesta entrega. Restaurar cena inicial porstop/start
+somente com solo/desarme e sem missão, então repetir física/bridge/passivo/gate.
+Estado final:nav4,preflightTrue,GCSconectado,failsafeFalse,landed/contactTrue,
+arming1,umPX4/Agent/bridge,sem missão/coletor,Q1parado. Perfil oficial5cm continua
+NOT_VALIDATED/FLIGHT_BLOCKED; nenhuma alegação de cumprimento integral do enunciado.

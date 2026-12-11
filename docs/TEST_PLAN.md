@@ -449,3 +449,48 @@ Q2-04 não iniciada.
 Caso assíncrono adicional: uma lacuna de telemetria de 0,16 s (limite 0,15 s),
 com imagem ainda fresca e sem novo frame nesse tick (limite 0,20 s), reinicia
 imediatamente o hold. Não se espera a próxima imagem para invalidar continuidade.
+
+
+## Q2-04 — aceitação operacional e recuperação temporal
+
+As evidências aceitas são quantitativas e amostradas. Gate A/B histórico fica
+em `logs/q2_04_run01/`; a recuperação preservou986 arquivos sem divergências.
+As novas tentativas ficam em `logs/q2_04_resume01/`, sem sobrescrever as antigas.
+
+Gate R exige25s e60s passivos, interrupção/recuperação de aquisição, preflight,
+relógio operacional contínuo, imagem/pose associadas, zero comandos de voo e
+regressão completa. Warmup é separado da janela operacional. A fonte Gazebo
+não precisa avançar à taxa1 do host, mas pausas/freshness continuam verificadas.
+Os critérios e a decisão de modo temporal antecedem os ensaios de aceitação em
+`time_mode_decision.md`. Auditor: `scripts/q2_live_analyze.py --runtime-recovery`.
+
+Regressões da retomada incluem compensação comprovada de1µs no header/offset
+de sync, regressão real, protocolo incorreto, offset zerado do filtro, fonte
+antiga, perda de sync, pausa, reset, relógio direto, rate0,5, timestamps wire,
+guarda host no prestream, limites por tópico, prontidão sem status/pouso e
+odometria futura aguardando `/clock`. As guardas de câmera, telemetria,
+continuidade e pose sem bracket continuam cobertas pelos testes anteriores.
+
+Também cobrir a fila de fontes antes do clock: timestamp original e instante
+RX preservados, ordem por fluxo mantida, expiração150ms e regressão real na
+ordem de recepção detectada antes de diferir. A fila não pode transformar
+reinício de época em dado válido. Telemetria sem pose/clock retorna INVALID,
+sem fonte ou valores inventados, e o shutdown aguarda flags novas após perda
+transitória do link sem declarar pouso por timeout ou dado antigo. O guard
+de reinício protege a CLI Q2 ativa e rejeita observação de solo antiga.
+
+Gate C-DEV exige3 alvos físicos distintos,5s contínuos por alvo, recuo, pouso e
+desarme, com análise independente. Só então C-60S exige60s por alvo e total180s
+no relógio Gazebo. Manter bandas/velocidades originais, registrar reinícios e
+não somar intervalos separados por perda ou dados repetidos. O coletor de
+referência é externo à autonomia; verifica também separação dos não selecionados.
+
+Gate D ocorre após C e investiga envelope completo, hélices, geometria visual
+e de colisão, observabilidade curta e orçamento de incerteza. Não autoriza voo
+oficial. MAE/RMSE ou máximos amostrais não são garantias de erro absoluto.
+
+Q2-60S-FINAL: `test_q2_origin.py` verifica captura com datum absoluto não nulo,
+mediana/conversão Z up, janela insuficiente/antiga, dados inválidos, movimento,
+armamento, reset e drift; verifica margem Z só no corredor inicial de decolagem, latch após15cm e limites preservados.
+Regressões Q1/PX4, percepção/FSM 3x60 s e watchdogs permanecem na suíte unittest.
+Logs dirigidos, suíte host/container e ensaio SITL: `logs/q2_60s_final01/`.

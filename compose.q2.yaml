@@ -13,6 +13,9 @@ services:
       PX4_GZ_MODEL_NAME: x500_0
       ROS_DOMAIN_ID: "0"
       NVIDIA_DRIVER_CAPABILITIES: compute,utility,graphics
+      # The image has NVIDIA EGL libraries but lacks their GLVND ICD JSON.
+      # Explicit discovery prevents silent software camera rendering.
+      __EGL_VENDOR_LIBRARY_FILENAMES: /workspace/configs/egl_nvidia.json
       GZ_SIM_RESOURCE_PATH: /workspace/simulation/q2/generated/models:/opt/px4-gazebo/share/gz/models:/opt/px4-gazebo/share/gz/worlds
     stdin_open: true
     tty: true

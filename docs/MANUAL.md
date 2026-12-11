@@ -901,3 +901,155 @@ espaço/corredores não verificados; ausência de detecção não os certifica. 
 não observável fica explícita. Saturação de referência (0,18 m/s) é distinta da
 resposta da planta (~0,203 m/s fora do HOLD), que deverá ser medida/limitada no
 PX4 antes do voo. Nenhuma integração Android/DJI foi alterada. Q2-04 não iniciada.
+
+
+## Q2-04 — execução operacional e retomada
+
+Este bloco substitui a indicação histórica de CLI não implementada. A CLI
+`q2_mission.py --backend px4` existe e usa exclusivamente o container SITL
+verificado. As evidências novas devem usar pasta ainda inexistente.
+
+A restauração usa o container existente e a bridge instalada:
+
+```bash
+.venv/bin/python scripts/q2_sim.py start
+docker exec -d p2-q2-simulator bash -c 'exec /workspace/scripts/q2_bridge.sh > /workspace/logs/NEW_RUN/bridge.log 2>&1'
+./scripts/gazebo-gui.sh
+/home/edutrips/Downloads/QGroundControl-x86_64.AppImage
+```
+
+Criar `logs/NEW_RUN/` antes e consultar os processos: não iniciar outra bridge,
+GUI, PX4 ou Agent se já estiverem ativos. Q1 deve permanecer parado. A GUI usa
+container separado com a mesma imagem, X11/xauth e NVIDIA, ligado ao servidor Q2.
+Não instalar `gz-gui8` por inferência de nome: nesta máquina já há `libgz-gui8`.
+
+O container Q2 deve usar `UXRCE_DDS_SYNCT=0`, clock único Gazebo. A mudança foi
+aplicada somente após confirmar pouso/desarmamento; reiniciou-se apenas o
+cliente DDS com os comandos abaixo, sem alterar failsafes:
+
+```bash
+docker exec p2-q2-simulator /opt/px4-gazebo/bin/px4-param set UXRCE_DDS_SYNCT 0
+docker exec p2-q2-simulator /opt/px4-gazebo/bin/px4-uxrce_dds_client stop
+docker exec p2-q2-simulator /opt/px4-gazebo/bin/px4-uxrce_dds_client start -t udp -h 127.0.0.1 -p 8888
+```
+
+Não executar esses comandos durante missão. O default de diagnóstico Q1 segue
+esperando SYNCT=1; o runtime Q2 verifica explicitamente SYNCT=0. Se o Gazebo não
+iniciar, `scripts/q2_container.sh` inclui `/usr/share/gz` no GZ_CONFIG_PATH.
+Não usar Reset Simulation: um reset de época é falha fatal para a integração.
+
+Captura passiva efetivamente executada, sem autorização de armamento:
+
+```bash
+docker exec p2-q2-simulator /usr/local/bin/ros2-entrypoint.sh /workspace/.venv-vision/bin/python /workspace/scripts/q2_mission.py --backend px4 --passive --config /workspace/configs/balloon_mission.yaml --duration 25 --output /workspace/logs/q2_04_resume01/passive04
+.venv-vision/bin/python scripts/q2_live_analyze.py --runtime-recovery --attempt logs/q2_04_resume01/passive04 --output logs/q2_04_resume01/passive04_audit.json
+```
+
+Reprodução deve trocar as saídas por nomes novos. Para60s usar `--duration 60` e
+`--minimum-duration 60` no auditor. A interrupção passiva aceita
+`--drop-images-after 10 --drop-images-duration 2`, com `--interruption` no auditor.
+Consultar `gate_r.json` e os relatórios atuais antes de iniciar voo.
+
+Os PNGs original/anotado e `index.html` são snapshots exportados, distintos da
+frequência DDS/câmera. Podem ser vistos com `xdg-open` ou servidos por
+`python3 -m http.server --directory logs/NEW_RUN/ATTEMPT 8080`. A anotação mostra
+contorno/distância proxy e o estado/temporizador da missão. Não é dashboard de
+controle nem fonte de dados para a autonomia.
+
+Cancelamento: enviar SIGINT uma vez ao processo exato de `q2_mission.py`; aguardar
+a rotina supervisionada de pouso e desarmamento. Não matar PX4/container/Agent
+para encerrar uma missão. Confirmar independentemente no PX4:
+
+```bash
+docker exec p2-q2-simulator /opt/px4-gazebo/bin/px4-listener vehicle_status -n 1
+docker exec p2-q2-simulator /opt/px4-gazebo/bin/px4-listener vehicle_land_detected -n 1
+```
+
+Após aborto, Offboard pode permanecer selecionado no solo. O caminho existente
+`prepare()` restaura Loiter e revalida preflight antes de armar. Nesta retomada
+foi também usado `px4-commander mode auto:loiter` somente após guardar evidência
+de pouso/desarmamento, para restaurar preflight antes de coleta passiva.
+
+Diagnóstico adicional da retomada: `nvidia-smi` disponível não comprova que a
+câmera usa GPU. O Ogre do servidor registrava `GL_RENDERER = llvmpipe` e só
+`50_mesa.json` estava presente no container, embora `libEGL_nvidia.so.0` já
+existisse. `compose.q2.yaml` agora seleciona `configs/egl_nvidia.json` via
+`__EGL_VENDOR_LIBRARY_FILENAMES`. O log depois do reinício confirmou a RTX3050.
+Isso seleciona uma biblioteca existente, sem instalar driver ou alterar Q1.
+A descoberta por JSON segue a [documentação GLVND da NVIDIA](https://github.com/NVIDIA/libglvnd/blob/master/src/EGL/icd_enumeration.md).
+
+A alteração de ambiente fez `q2_sim.py start` recriar o container. Como previsto
+na seção Q2-01, a imagem base não contém o bridge instalado em sua camada
+gravável. Foram executados `apt-get update`, dry-run e
+`apt-get install -y --no-install-recommends ros-jazzy-ros-gz-bridge` dentro do
+Q2; o plano continha13 pacotes novos e zero upgrades/remoções. Os logs ficam
+em `logs/q2_04_resume01/bridge_*`. Não há instalação no host ou uso de sudo.
+Preferir `q2_sim.py stop` / `start` quando não houver mudança de ambiente,
+para conservar os pacotes. O guard de reinício agora também bloqueia enquanto
+`q2_mission.py` estiver ativo. Conferir que a bridge iniciou de fato: uma
+mensagem de pacote ausente exige restaurar a dependência antes da captura.
+Depois de recriar, reaplicar o modo de clock Q2 no solo conforme acima e iniciar
+uma única bridge com **novo** caminho de log. Não fechar/abrir GUI durante voo;
+escolher o modo gráfico e validar a carga passivamente antes de armar.
+
+## Q2-04-FINAL — entrega do armamento no Q2
+
+O transporte Q2 admite até duas retransmissões do pedido ordinário ARM400,
+espaçadas por pelo menos 500 ms e somente enquanto solo, desarme, Offboard,
+GCS e links frescos forem observados. O prazo original de ACK permanece em
+5 s desde o primeiro envio; ACK aceito e estado armado continuam obrigatórios.
+Um ACK de rejeição ou progresso interrompe as retransmissões. `param2=0`
+preserva o armamento normal. Esta extensão não modifica o backend Q1.
+O diagnóstico, tentativas novas e comandos da demonstração ficam em
+`logs/q2_04_final01/`; consultar `progress.md` e o relatório final dessa pasta.
+
+O yaw Q2 utiliza `VisualReference.yaw_rate_rps` (rad/s, horário a partir de
+Norte) como feedforward de `TrajectorySetpoint.yawspeed`. Ausência permanece
+`None` e se converte em NaN; frenagem envia zero. A taxa já recebe os limites
+originais de velocidade e aceleração no controlador visual. O envio apenas
+de pequenos incrementos de heading ancorados na pose observada produziu giro
+insuficiente para a busca: 0,726 rad em40s no dev02. O default Q1 continua NaN.
+
+Resultado final da etapa: somente3x5s foi aprovado (`dev04`), com RTF solicitado
+0,75 e passo físico0,004s, após início limpo guardado. `full60` foi tentado após
+aprovação e abortou por Zestimador=-0,030744m, excedendo margemoriginal0,03m.
+A base física não mudou nas amostras independentes; reiniciar não garante a
+estabilidade da origem. Não ampliar tolerâncias nem reutilizar truth como controle.
+A gravação ao vivo/3x60 aguarda solução desse blocker. Comandos efetivamente
+exercitados, GUI/câmera/cancelamento/restart e limitações estão em
+`logs/q2_04_final01/recording_commands.md`; relatório completo em `report.txt`.
+GUI passiva15s passou24/24, mas o voo aceito foi headless. Snapshots anotados
+são salvos a cada5sHOST, distintos da câmera15HzSIM e DDSposição37,5HzHOST.
+
+## Q2-60S-FINAL — demonstração conservadora
+
+O perfil `configs/balloon_demo60.yaml` mantém três alvos e os mínimos de
+segurança development; usa 60 s contínuos de simulação por alvo, distância
+proxy nominal1,20m e banda completa[0,65;1,55]m. O afastamento nominal extra
+de0,30m evita aproximação excessiva aos vizinhos durante o HOLD longo;
+margem de obstáculo0,15m e distância mínima segura0,55m são preservadas.
+Não satisfaz nem certifica a aproximação oficial de 5 cm. O baseline de 5 s
+`configs/balloon_mission.yaml` permanece intacto.
+
+A captura Q2 exige janela de 0,8–1 s HOST de posição NED válida, pousado e
+desarmado, preflight, velocidade <=0,05 m/s, >=15 amostras, span por eixo <=4 cm,
+sem resets/timestamps repetidos e sem gaps >0,15 s. A origem é a mediana por eixo,
+fica fixa após captura e transforma NED para NEU com Z positivo para cima.
+O Z absoluto do estimador pode ser diferente de zero. Q1 mantém sua captura.
+
+`limits.takeoff_z_margin_m` é opcional (default histórico 0,03 m). Apenas no
+perfil development pode chegar a 0,10 m. Aplica-se à borda inferior Z em
+PREFLIGHT/TAKEOFF, velocidade <=0,15 m/s, até o primeiro ganho observado de
+0,15 m (latch permanente). O detector pode declarar airborne ainda no solo
+durante spool-up; por isso a margem de lançamento não depende desse flag.
+A origem continua exigindo pousado/desarmado antes do armamento. Outras fases,
+subida já observada ou velocidade acima do limite preservam 0,03 m. Referências,
+XY, teto, altitude operacional, timeout de decolagem e anticolisão não mudam.
+A margem absorve datum relativo inicial; não mede penetração física no piso.
+O perfil oficial recusa a configuração relaxada. Resets/freshness permanecem.
+
+Global=600 s SIM; HOLD=180 s SIM por entrada; prazo externo interno=1290 s HOST
+(2x global+90, para RTF >=0,5). ACKs, heartbeat e watchdogs curtos não mudam.
+O runtime espera até8 s HOST pela janela de origem após restaurar Loiter e antes do prestream Offboard;
+não recalibra no ar. Evidências, tutorial manual completo e estado final:
+`logs/q2_60s_final01/progress.md`, `report.txt` e `recording_commands.md`.

@@ -1,0 +1,17 @@
+
+TOPIC: vehicle_land_detected
+ vehicle_land_detected
+    timestamp: 412040000 (0.768000 seconds ago)
+    freefall: False
+    ground_contact: True
+    maybe_landed: True
+    landed: True
+    in_ground_effect: True
+    in_descend: True
+    has_low_throttle: True
+    vertical_movement: False
+    horizontal_movement: False
+    rotational_movement: False
+    close_to_ground_or_skipped_check: True
+    at_rest: True
+

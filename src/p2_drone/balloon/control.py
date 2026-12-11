@@ -1,7 +1,7 @@
 """Bounded proportional visual references, not a competing low-level controller."""
 from dataclasses import dataclass
 from math import atan2,hypot
-from p2_drone.core.types import Position3D,Velocity3D,Yaw
+from p2_drone.core.types import Position3D,Velocity3D,Yaw,finite_number
 from p2_drone.trajectory import Acceleration3D,TrajectorySample,SegmentKind
 from .pose import norm,scale,add,sub
 
@@ -10,6 +10,10 @@ from .pose import norm,scale,add,sub
 class VisualReference:
     trajectory: TrajectorySample
     heading: Yaw  # PX4 clockwise from North, matching local NEU convention.
+    yaw_rate_rps: float | None = None  # Same sign, rad/s; absent explicitly.
+
+    def __post_init__(self):
+        if self.yaw_rate_rps is not None:finite_number(self.yaw_rate_rps,'yaw_rate_rps')
 
 
 def saturate(value,limit): return max(-limit,min(limit,value))
@@ -26,11 +30,12 @@ class VisualController:
         # slew limits are subordinate to a vision/safety stop; logged by the FSM.
         self.last_velocity=(0.,0.,0.);self.last_yaw_rate=0.
         return VisualReference(TrajectorySample(now,'q2_brake',SegmentKind.HOVER,pose.position,
-            Velocity3D(0,0,0),Acceleration3D(0,0,0),True),Yaw(pose.heading))
+            Velocity3D(0,0,0),Acceleration3D(0,0,0),True),Yaw(pose.heading),0.)
 
     def move(self,pose,body_velocity,yaw_rate,dt,now):
         cfg=self.config
-        if not 0<dt<=.25: raise ValueError('invalid control interval')
+        if not 0<=dt<=.25: raise ValueError('invalid control interval')
+        if dt==0:return self.stop(pose,now)
         body=list(body_velocity)
         body[2]=saturate(body[2],cfg.max_vertical_speed_mps)
         length=norm(body)
@@ -51,7 +56,7 @@ class VisualController:
         if norm(step)>cfg.max_step_m: step=scale(step,cfg.max_step_m/norm(step))
         target=Position3D(*add((pose.position.x,pose.position.y,pose.position.z),step))
         return VisualReference(TrajectorySample(now,'q2_visual',SegmentKind.TRANSLATE,target,
-            Velocity3D(*velocity),Acceleration3D(*acceleration)),Yaw(pose.heading+rate*dt))
+            Velocity3D(*velocity),Acceleration3D(*acceleration)),Yaw(pose.heading+rate*dt),rate)
 
     def target(self,track,pose,profile,dt,now,*,advance,observed_speed_mps=0.):
         cfg=self.config

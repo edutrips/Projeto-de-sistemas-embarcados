@@ -1,0 +1,39 @@
+Q2_60S_FINAL_VERDICT = PASS_CONSERVATIVE_3X60S_SITL
+ORIGIN_Z_ROOT_CAUSE = A margem fixa -0.030 m era do volume NEU relativo à captura pré-armamento de uma única amostra; drift de datum foi confundido com violação do piso. Não era restrição absoluta NED. Land detector pode declarar airborne durante spool-up sem subida física (full60_01).
+ORIGIN_CAPTURE_CORRECTION = Q2 somente: mediana NED em janela 0.8–1.0 s HOST, >=15 amostras, span<=0.04 m/eixo, gap<=0.15 s, última<=0.1 s, velocidade<=0.05 m/s, solo/desarme/preflight/estimador válidos, resets constantes e fonte crescente. ORIGIN_WAIT após restauração normal Loiter, antes de prestream/armar. Origem fixa, NEU Z positivo para cima; sem truth. Captura aceita:31amostras/0.800992s, spanZ0.002789m, NEDz+0.066100m.
+OPERATIONAL_TOLERANCES_CHANGED = {"takeoff_z_margin_m": [0.03, 0.1], "development_clearance_target_m": [0.9, 1.2], "development_clearance_max_m": [1.15, 1.55], "unchanged": "mínimo de banda0.65m, mínimo seguro0.55m, obstáculo0.15m, raios, velocidades, tracking, hover, alinhamento, tilt e watchdogs"}
+TOLERANCE_CHANGE_JUSTIFICATION = Margem inferior inicial de10cm somente PREFLIGHT/TAKEOFF, velocidade<=0.15m/s, até primeiro Z>=0.15m (latch permanente); comando nunca abaixo do piso e timeout25SIM preservados. Distância nominal+30cm dá reserva frente ao vizinho já visitado que acionou o guard0.15m no full60_02; teto de banda1.55m acomoda intervalo de engenharia. Nenhuma redução da separação mínima. Somente novo YAML demo; perfil oficial bloqueado.
+TIMEOUT_COMPATIBILITY = {"global_SIM_s": 600, "hold_phase_SIM_s": 180, "approach_SIM_s": 60, "alignment_SIM_s": 60, "search_SIM_s": 40, "takeoff_SIM_s": 25, "landing_SIM_s": 65, "process_HOST_s": 1290, "process_previous_HOST_s": 690, "expected_SIM_s": 287.212, "actual_SIM_s": 281.73600000000005, "note": "1290=600/0.5+90; sem timeout externo do docker exec. Frescor/ACK/heartbeat não ampliados; permanência usa fontes novas SIM."}
+OTHER_BLOCKERS_IDENTIFIED = ["full60_01: condição só grounded/contact retirava margem no spool-up; corrigida com corredor inicial latched", "full60_02: margem de vizinho preservada; resolvido aumentando standoff no demo", "Após pouso perto de azul, passivo03 via apenas1alvo e gate bloqueou corretamente; restart guardado e passivo04PASS24/24", "Esperar origem antes da restauração Loiter impediria recuperação de nav14/preflightFalse; espera agora assíncrona após Loiter"]
+CORRECTIONS_IMPLEMENTED = ["captura estável Q2 e ORIGIN_WAIT", "margem inicial limitada/latched e config demo separada", "standoff conservador maior sem reduzir anticolisão", "prazo HOST compatível com missão SIM longa", "regressões unittest e documentação/tutorial manual, sem wrappers novos"]
+REGRESSION_TESTS = {"host": "329PASS/0fail/0skip: host_tests_final_config.log", "container": "188PASS/0fail/0skip: container_tests_final_config.log", "targeted_origin": "8PASS: origin_round3.log", "passive": "passive01/02/04 PASS24/24; passive03 BLOCKED23/24 preservado", "git_diff_check": "PASS", "note": "Rodadas iniciais com fixtures incompletas/correção de teste preservadas; resultados finais acima prevalecem. Sem campanha de hardening ou voo redundante5s."}
+PREFLIGHT_STATUS = PASS antes do voo aceito (passive04 + runtime). Encerramento fresco: arming1/nav4/preflightTrue/failsafeFalse/GCSconectado/landed/contactTrue; closure_status.txt e closure_land.txt.
+ACCEPTED_5S_BASELINE_PRESERVED = YES; YAML original hash cf6b57ff21511c88a62f211440e88b4a4d7bd5b6a0ce47359d114969b3538e10 e evidências dev04 intactas. Q1 backend.py intacto nesta sessão. baseline_integrity_final.json. Sem novo voo5s; variante demo --hold5 disponível, não testada em voo.
+THREE_TARGET_60S_RESULT = COMPLETED full60_03; independent PASS_MULTI_TARGET_SITL. full60_01/02 rejeitados e preservados.
+TARGETS_VISITED = 3
+TARGET_VISIT_ORDER = ["green_01", "red_01", "blue_01"]
+HOLD_SECONDS_PER_TARGET = {"green_01": 60.06, "red_01": 60.06, "blue_01": 60.06}
+TOTAL_VALID_HOLD_SECONDS = 180.18
+DUPLICATE_VISITS = 0
+SIMULATION_DURATION_S = 281.73600000000005
+WALL_DURATION_S = 375.6509742170001
+REAL_TIME_FACTOR = 0.749994061874178
+CONTACT_OR_COLLISION_OBSERVED = {"target_collision_observed": false, "minimum_all_target_sampled_collision_rotor_proxy_m": 0.699277253817579, "limitation": "Sem sensor de contato/envelope externo completo; geometria amostrada positiva não certifica ausência absoluta de contato. Contato com solo ao pousar é esperado."}
+FINAL_LANDED = true
+FINAL_DISARMED = true
+INDEPENDENT_ANALYSIS_RESULT = PASS_MULTI_TARGET_SITL;17/17globais e10/10 por visita,3alvos físicos distintos,3intervalos contínuos60.060SIM. reference skew máximo0.032s; analysis_full60_03/analysis.json. Truth somente offline.
+Q1_EXECUTION_COMMANDS = Tutorial recording_commands.md seção Q1: q2_sim.py q1; diagnose; px4_cli.py mission --backend px4 --allow-sitl-flight --config /workspace/configs/square.yaml --mission-config /workspace/configs/mission.yaml; listeners; guard e docker stop p2-simulator. Comandos completos no tutorial; Q1 já gravada, não repetida agora.
+Q2_EXECUTION_COMMANDS = Tutorial recording_commands.md: stop/start guardado, física.75/.004, bridge única, passive15 + auditor para gate atual; 5s original com balloon_mission.yaml;60s corrigido com balloon_demo60.yaml. Voo efetivo: docker exec p2-q2-simulator /usr/local/bin/ros2-entrypoint.sh /workspace/.venv-vision/bin/python /workspace/scripts/q2_mission.py --backend px4 --config /workspace/configs/balloon_demo60.yaml --allow-sitl-flight --controlled-volume-verified --gate-a /workspace/logs/q2_60s_final01/flight_gate03.json --output /workspace/logs/q2_60s_final01/full60_03 . Não reutilizar esse output; tutorial usa destinos novos.
+GAZEBO_GUI_COMMAND = ./scripts/gazebo-gui.sh ; X11/DISPLAY/xauth. PassivoGUI15s validado na etapa anterior; voo completo atual headless. QGC: /home/edutrips/Downloads/QGroundControl-x86_64.AppImage (não duplicar instância).
+SAFE_CANCELLATION_PROCEDURE = docker exec p2-q2-simulator ps -eo pid,args; identificar PID INTERNO exato q2_mission.py; docker exec p2-q2-simulator kill -INT PID uma vez; aguardar AUTO_LAND e listeners frescos arming1/landedTrue/contactTrue. Sem PTY, Ctrl-C do cliente Docker sozinho não confirma sinal remoto. Não matar PX4/Agent/container em voo. Caminho abort/land exercitado; sem voo extra para SIGINT manual.
+DEMONSTRATION_READINESS = READY_CONSERVATIVE_HEADLESS:3x60s aprovado com câmera e pouso/desarme. Para nova gravação restaurar cena inicial por stop/start guardado e repetir passivo/gate; sem exigência de trajetória/ordem/repetibilidade exatas. GUI em voo completo permanece não validada; comandos e limites no tutorial.
+EVIDENCE_PATH = logs/q2_60s_final01/
+BLOCKERS = []
+OFFICIAL_FIVE_CM_STATUS = NOT_VALIDATED/FLIGHT_BLOCKED. Proxy nominal1.20m, banda[.65,1.55]m; demonstração conservadora não cumpre/certifica aproximação oficial5cm.
+COMMITS = 0
+PUSHES = 0
+NEXT_GATE = Gravar demonstração conservadora com tutorial e diretório novo; manter validação5cm/hardware fora desta etapa.
+REAL_HARDWARE_COMMANDS_SENT = 0
+HEARTBEAT = {"host_hz": 20.000059352670906, "maximum_gap_host_s": 0.05956120600058057}
+HOLD_RESETS = {"within_accepted_hold": 0, "next_target_bookkeeping": 3}
+CAPTURE_DATE_LOCAL = 2026-12-11T03:09:28.643069-03:00

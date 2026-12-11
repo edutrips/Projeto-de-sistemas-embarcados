@@ -64,6 +64,7 @@ class Limits:
     landing_timeout_s: float = 65.
     maximum_tilt_rad: float = .20
     minimum_battery_fraction: float = .20
+    takeoff_z_margin_m: float = .03
 
 
 @dataclass(frozen=True)
@@ -123,9 +124,15 @@ class BalloonConfig:
         if not 0<=lo[2]<self.limits.minimum_airborne_altitude_m<self.limits.altitude_m<hi[2]: raise ValueError('invalid altitude bounds')
         if self.profile.name=='development' and self.profile.clearance_min_m<self.control.minimum_safe_clearance_m:
             raise ValueError('development band crosses minimum safety clearance')
+        if not .03<=self.limits.takeoff_z_margin_m<=.10:
+            raise ValueError('takeoff Z margin must be within .03 to .10 m')
+        if self.profile.name=='official' and self.limits.takeoff_z_margin_m!=.03:
+            raise ValueError('takeoff Z relaxation is development only')
 
 
 def _strict(cls,data):
+    if cls is Limits and isinstance(data,dict):
+        data=dict(takeoff_z_margin_m=.03,**data) if 'takeoff_z_margin_m' not in data else data
     if not isinstance(data,dict) or set(data)!={f.name for f in fields(cls)}: raise ValueError(f'unknown/missing {cls.__name__} fields')
     return cls(**data)
 

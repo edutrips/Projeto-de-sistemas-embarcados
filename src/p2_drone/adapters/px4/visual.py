@@ -10,6 +10,7 @@ class VisualPX4Backend(PX4Backend):
     def __init__(self,*args,**kwargs):
         super().__init__(*args,**kwargs)
         self.visual_heading=None
+        self.visual_yaw_rate=None
 
     def capabilities(self):
         base=super().capabilities()
@@ -35,7 +36,12 @@ class VisualPX4Backend(PX4Backend):
             result=super().send_reference(reference.trajectory)
             if result.status==CommandStatus.ACCEPTED:
                 self.visual_heading=reference.heading.radians
+                self.visual_yaw_rate=reference.yaw_rate_rps
             return result
 
     def _yaw_setpoint(self):
         return super()._yaw_setpoint() if self.visual_heading is None or self.stage!='ACTIVE' else float(self.visual_heading)
+
+    def _yawspeed_setpoint(self):
+        if self.stage=='ACTIVE' and self.visual_yaw_rate is not None:return float(self.visual_yaw_rate)
+        return super()._yawspeed_setpoint()

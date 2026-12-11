@@ -18,7 +18,7 @@ def guard(container):
         return
     processes = read(['docker', 'top', container, '-eo', 'pid,args'])
     host = read(['ps', '-eo', 'args'])
-    if re.search(r'(?:px4_cli\.py|p2-drone|p2_drone\.cli)\s+(?:mission|smoke)', processes + host):
+    if re.search(r'(?:px4_cli\.py|p2-drone|p2_drone\.cli)\s+(?:mission|smoke)|[q]2_mission\.py\b', processes + host):
         raise RuntimeError('Mission/smoke process active; refusing to interrupt')
     for topic, check in [('vehicle_status', r'arming_state:\s*1\b'),
                          ('vehicle_land_detected', r'landed:\s*True\b')]:

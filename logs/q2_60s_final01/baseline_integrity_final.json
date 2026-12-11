@@ -1,0 +1,8 @@
+{
+  "configs/balloon_mission.yaml": true,
+  "logs/q2_04_final01/dev04/summary.json": true,
+  "logs/q2_04_final01/analysis_dev04/analysis.json": true,
+  "logs/q2_04_final01/report.txt": true,
+  "logs/q2_04_final01/recording_commands.md": true,
+  "src/p2_drone/adapters/px4/backend.py": true
+}

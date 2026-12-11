@@ -3,7 +3,9 @@
   ros_type_name: sensor_msgs/msg/Image
   gz_type_name: gz.msgs.Image
   direction: GZ_TO_ROS
-  qos_profile: SENSOR_DATA
+  # Large RGB frames lost samples with BEST_EFFORT in the live DDS path.
+  # Default QoS is RELIABLE; retain only the newest sample.
+  publisher_queue: 1
   lazy: false
 - ros_topic_name: /q2/camera/camera_info
   gz_topic_name: /q2/camera/camera_info
@@ -17,5 +19,6 @@
   ros_type_name: rosgraph_msgs/msg/Clock
   gz_type_name: gz.msgs.Clock
   direction: GZ_TO_ROS
-  qos_profile: CLOCK
+  # Clock and atomic PX4 streams are ordered independently; keep latest clock.
+  publisher_queue: 1
   lazy: false

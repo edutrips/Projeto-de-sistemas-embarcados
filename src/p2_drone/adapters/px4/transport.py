@@ -48,7 +48,7 @@ def message_hash(definition):
     return value
 
 
-def inspect_sitl():
+def inspect_sitl(*, dds_timesync=True):
     def read(command):
         return subprocess.check_output(command, text=True, timeout=5, stderr=subprocess.STDOUT)
     binary = '/opt/px4-gazebo/bin/px4-'
@@ -65,21 +65,21 @@ def inspect_sitl():
     params = {k: read([binary + 'param', 'show', k]) for k in
               ('SYS_AUTOSTART', 'SIM_GZ_EN', 'COM_OF_LOSS_T', 'COM_OBL_RC_ACT',
                'COM_DISARM_LAND', 'MPC_LAND_SPEED', 'UXRCE_DDS_SYNCT')}
-    for key, value in [('SYS_AUTOSTART', '4001'), ('SIM_GZ_EN', '1'), ('UXRCE_DDS_SYNCT', '1')]:
+    for key, value in [('SYS_AUTOSTART', '4001'), ('SIM_GZ_EN', '1'), ('UXRCE_DDS_SYNCT', '1' if dds_timesync else '0')]:
         if not re.search(rf'{key}.*:\s*{value}\s*\n', params[key]):
             raise RuntimeError(f'{key} incompatível com SITL sincronizado X500')
     bridge = read([binary + 'gz_bridge', 'status'])
     if 'SIM_GZ_EC' not in bridge:
         raise RuntimeError('ponte Gazebo não confirmada')
     sync = read([binary + 'uxrce_dds_client', 'status'])
-    if 'timesync converged: true' not in sync or '127.0.0.1' not in sync:
+    if (dds_timesync and 'timesync converged: true' not in sync) or '127.0.0.1' not in sync or 'Running, connected' not in sync:
         raise RuntimeError('XRCE local/sincronizado não confirmado')
     return dict(version=version, parameters=params, ros_distro=os.environ.get('ROS_DISTRO'),
                 px4_instances=len(pids), agents=len(agents), model='gz_x500', timesync=sync)
 
 
 class RosTransport:
-    def __init__(self):
+    def __init__(self, *, extra_topics=None):
         import rclpy
         import px4_msgs.msg as messages
         from rclpy.qos import QoSProfile, ReliabilityPolicy, DurabilityPolicy
@@ -94,6 +94,13 @@ class RosTransport:
         self.stop = threading.Event()
         self.error = None
         self.receiver = None
+        self.specifications = dict(TOPICS)
+        if extra_topics:
+            if set(extra_topics) & set(TOPICS):
+                raise ValueError('extra topics must not replace Q1 interfaces')
+            if any(spec[0] != 'out' for spec in extra_topics.values()):
+                raise ValueError('extra topics must be read-only')
+            self.specifications.update(extra_topics)
 
     def discover(self):
         end = time.monotonic() + 5
@@ -101,10 +108,10 @@ class RosTransport:
             self.ros.spin_once(self.node, timeout_sec=.1)
             graph = self.node.get_topic_names_and_types()
             if all(any(t == 'px4_msgs/msg/' + spec[2] for _, ts in graph for t in ts)
-                   for spec in TOPICS.values()):
+                   for spec in self.specifications.values()):
                 break
         participant = None
-        for key, (direction, base, type_name) in TOPICS.items():
+        for key, (direction, base, type_name) in self.specifications.items():
             typ = getattr(self.messages, type_name)
             name = resolve_topic(graph, direction, base, type_name, getattr(typ, 'MESSAGE_VERSION', 0))
             endpoints = (self.node.get_publishers_info_by_topic(name) if direction == 'out'
@@ -143,7 +150,7 @@ class RosTransport:
         directory = Path(get_package_share_directory('px4_msgs')) / 'msg'
         try:
             for key, name in self.topics.items():
-                expected = message_hash((directory / (TOPICS[key][2] + '.msg')).read_text())
+                expected = message_hash((directory / (self.specifications[key][2] + '.msg')).read_text())
                 req = self.messages.MessageFormatRequest()
                 req.timestamp = 0  # protocolo oficial: PX4 preenche o timestamp
                 req.protocol_version = 1
@@ -165,7 +172,7 @@ class RosTransport:
             self.node.destroy_publisher(pub)
 
     def publish(self, key, **fields):
-        message = getattr(self.messages, TOPICS[key][2])()
+        message = getattr(self.messages, self.specifications[key][2])()
         for field, value in fields.items():
             setattr(message, field, value)
         self.publishers[key].publish(message)

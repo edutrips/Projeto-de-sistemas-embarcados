@@ -1,9 +1,10 @@
 """Observed-data-only Q2 FSM. Execution and ground truth live outside this module."""
-from dataclasses import dataclass,asdict
+from dataclasses import dataclass,asdict,replace
 from enum import Enum
 from math import hypot,isfinite
 from p2_drone.core.types import CommandStatus,DataQuality,FlightState,Position3D
 from p2_drone.mission.monitor import ContinuousHover,ObservationCheck,ToleranceCheck,TelemetryGuard
+from p2_drone.trajectory import TrajectorySegment,TrajectorySample,SegmentKind
 from .config import OFFICIAL_FLIGHT_BLOCKERS
 from .control import VisualController
 from .pose import BodyPose,norm,sub,wrap
@@ -79,6 +80,8 @@ class BalloonMission:
         self.landing_confirmed=False;self.final_disarmed=False
         self.abort_failure=False;self.cancelled=False
         self.brake_events=0
+        self.takeoff_segment=None;self.last_takeoff_reference=None
+        self.takeoff_clearance_seen=False
 
     @property
     def terminal(self): return self.phase in (Phase.COMPLETED,Phase.ABORTED,Phase.FAILED)
@@ -171,7 +174,13 @@ class BalloonMission:
         if any(not a<=v<=b for a,v,b in zip(c.limits.lower_m,(p.x,p.y,p.z),c.limits.upper_m)): return 'reference_outside_volume'
         if hypot(p.x,p.y)>c.limits.maximum_displacement_m: return 'reference_displacement_exceeded'
         start=(pose.position.x,pose.position.y,pose.position.z);end=(p.x,p.y,p.z);step=sub(end,start)
-        if norm(step)>c.control.max_step_m+1e-9: return 'reference_step_exceeded'
+        if self.phase==Phase.TAKEOFF and self.takeoff_segment is not None:
+            # A planned takeoff must build position error while motors spool.
+            # Bound consecutive commanded steps, rather than tying the entire
+            # trajectory to a still-grounded measurement every tick.
+            prior=self.last_takeoff_reference or self.takeoff_segment.start
+            if norm(sub(end,(prior.x,prior.y,prior.z)))>c.control.max_step_m+1e-9:return 'reference_step_exceeded'
+        elif norm(step)>c.control.max_step_m+1e-9: return 'reference_step_exceeded'
         # Guard the whole short segment against ALL known non-selected balloons,
         # including visited and lost tracks. Unknown space is never declared free.
         length2=sum(x*x for x in step)
@@ -193,7 +202,9 @@ class BalloonMission:
             self.transition(Phase.FAILED,'mission_clock_unusable_confirmation_unavailable')
             return None
         self.last_now_s=now.seconds
-        dt=max(1/self.config.control_hz,min(dt,.25))
+        # Slew limits are per simulation second, even when host ticks are
+        # faster than simulated time. A paused clock must not create motion.
+        dt=min(dt,.25)
         before_events=len(self.events)
         telemetry=status=observation=None
         try:
@@ -223,7 +234,13 @@ class BalloonMission:
                 self.last_valid_pose=pose
                 if max(abs(pose.roll),abs(pose.pitch))>self.config.limits.maximum_tilt_rad: raise ValueError('attitude_limit_exceeded')
                 p=telemetry.position.value
-                if (any(not a-.03<=v<=b+.03 for a,v,b in zip(self.config.limits.lower_m,(p.x,p.y,p.z),self.config.limits.upper_m))
+                if p.z>=.15:self.takeoff_clearance_seen=True
+                ground_margin=(self.config.limits.takeoff_z_margin_m
+                    if self.phase in (Phase.PREFLIGHT,Phase.TAKEOFF)
+                    and not self.takeoff_clearance_seen
+                    and hypot(telemetry.velocity.value.x,telemetry.velocity.value.y,telemetry.velocity.value.z)<=.15
+                    else .03)
+                if (any(not a-margin<=v<=b+.03 for a,v,b,margin in zip(self.config.limits.lower_m,(p.x,p.y,p.z),self.config.limits.upper_m,(.03,.03,ground_margin)))
                         or hypot(p.x,p.y)>self.config.limits.maximum_displacement_m): self.abort('observed_volume_exceeded')
                 elif self.phase not in (Phase.PREFLIGHT,Phase.TAKEOFF) and p.z<self.config.limits.minimum_airborne_altitude_m: self.abort('altitude_below_operating_limit')
                 else:
@@ -233,10 +250,24 @@ class BalloonMission:
                         if not new_frame: self._reset_hold(self.tracker.reason)
                     self._process(now,dt,telemetry,status,pose,safety,packet,new_frame,observation)
                 if not self.terminal and self.phase not in (Phase.ABORT,Phase.LAND) and self.reference is not None:
+                    # Estimator noise about the resting datum can be slightly
+                    # negative. Never command below the configured floor while
+                    # still in contact during takeoff. The observed-volume guard
+                    # and strict reference bounds remain unchanged.
+                    r=self.reference.trajectory
+                    lower=self.config.limits.lower_m[2]
+                    if (self.phase==Phase.TAKEOFF and status.contact is True
+                            and telemetry.flight_state==FlightState.GROUNDED
+                            and lower-.03<=r.position.z<lower):
+                        self.reference=replace(self.reference,trajectory=replace(r,
+                            position=Position3D(r.position.x,r.position.y,lower)))
+                        self.event('reference_constraint','ground_takeoff_floor_clamp')
                     problem=self._safe_reference(pose,self.reference)
                     if problem:
                         self._brake(pose,now,problem);self.abort(problem)
-                    else: self.issue('visual_reference',lambda:self.backend.send_visual_reference(self.reference))
+                    else:
+                        if self.issue('visual_reference',lambda:self.backend.send_visual_reference(self.reference)) and self.phase==Phase.TAKEOFF:
+                            self.last_takeoff_reference=self.reference.trajectory.position
         except (RuntimeError,ValueError,OSError,AttributeError) as exc:
             self.abort('controller_or_backend_failure:'+str(exc))
         return dict(timestamp_s=now.seconds,clock_id=now.clock_id,state=self.phase.value,target_id=self.target_id,
@@ -275,13 +306,23 @@ class BalloonMission:
             self.event('assumption','obstacle_coverage','controlled test volume and landing corridor explicitly verified; not general obstacle perception')
             if safety.battery_fraction is None: self.event('unavailable','battery_unobservable')
             if self.issue('takeoff',lambda:self.backend.request_takeoff(c.limits.altitude_m)):
+                start=Position3D(pose.position.x,pose.position.y,max(c.limits.lower_m[2],pose.position.z))
+                target=Position3D(start.x,start.y,c.limits.altitude_m)
+                # Reuse Q1 quintic: peak speed=1.875*distance/duration.
+                duration=max(5.,1.875*abs(target.z-start.z)/c.control.max_vertical_speed_mps)
+                self.takeoff_segment=TrajectorySegment('q2_takeoff',SegmentKind.TAKEOFF,start,target,duration)
+                self.last_takeoff_reference=start
                 self.transition(Phase.TAKEOFF,'takeoff_requested')
             self.reference=self.control.stop(pose,now);return
         if self.phase==Phase.TAKEOFF:
             if elapsed>c.limits.takeoff_timeout_s: self.abort('takeoff_timeout');return
             error=c.limits.altitude_m-pose.position.z
-            self.reference=self.control.move(pose,(0,0,max(0,c.control.altitude_gain*error)),0,dt,now)
-            if abs(error)<.03 and norm((telemetry.velocity.value.x,telemetry.velocity.value.y,telemetry.velocity.value.z))<c.control.hover_speed_mps:
+            if self.takeoff_segment is None:raise ValueError('takeoff_trajectory_unavailable')
+            p,v,a=self.takeoff_segment.evaluate(min(elapsed,self.takeoff_segment.duration_s))
+            from .control import VisualReference
+            from p2_drone.core.types import Yaw
+            self.reference=VisualReference(TrajectorySample(now,'q2_takeoff',SegmentKind.TAKEOFF,p,v,a),Yaw(pose.heading))
+            if elapsed>=self.takeoff_segment.duration_s and abs(error)<.03 and norm((telemetry.velocity.value.x,telemetry.velocity.value.y,telemetry.velocity.value.z))<c.control.hover_speed_mps:
                 self._brake(pose,now,'takeoff_arrival');self.transition(Phase.SEARCH,'takeoff_confirmed')
             return
         if self.phase==Phase.RETREAT:
